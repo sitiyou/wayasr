@@ -186,15 +186,19 @@ def serve_command(**options):
 @main.command()
 @click.argument("audio", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @client_options
+@click.option("--max-segment", type=click.FloatRange(1, 25), default=25.0, show_default=True)
 @command_errors
-def transcribe(audio, url, language, timeout, backend, asr_model):
+def transcribe(audio, url, language, timeout, backend, asr_model, max_segment):
     """Transcribe an audio file; convert channels and sample rate automatically."""
     from .audio import read_audio
+    from .transcription import transcribe_file
 
     pcm = read_audio(audio)
     client = create_client(backend, url, language, timeout, asr_model)
     try:
-        click.echo(client.transcribe(pcm))
+        for text in transcribe_file(client, pcm, max_segment):
+            click.echo(text, color=False)
+            sys.stdout.flush()
     finally:
         client.close()
 

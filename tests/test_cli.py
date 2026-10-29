@@ -76,6 +76,9 @@ def test_wav_transcription_passes_options(tmp_path, monkeypatch):
     client.transcribe.return_value = "你好"
     factory = Mock(return_value=client)
     monkeypatch.setattr(cli, "create_client", factory)
+    from wayasr import transcription
+
+    monkeypatch.setattr(transcription, "audio_segments", lambda audio, seconds: iter([audio]))
     result = CliRunner().invoke(cli.main, ["transcribe", str(audio), "--language", "Chinese", "--timeout", "30"])
     assert result.exit_code == 0, result.output
     factory.assert_called_once_with("llama.cpp", "http://127.0.0.1:8087", "Chinese", 30, None)

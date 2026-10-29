@@ -100,7 +100,7 @@ wayasr transcribe recording.wav
 wayasr transcribe recording.mp3 --language English --timeout 180
 ```
 
-Audio is converted to mono 16 kHz PCM without changing the original file. Format support depends on libsndfile; AAC/M4A and video containers are not guaranteed. File mode sends the entire recording in one request, so split long recordings to fit your server's limits.
+Audio is converted to mono 16 kHz PCM without changing the original file. Format support depends on libsndfile; AAC/M4A and video containers are not guaranteed. File mode scans the recording once with Silero VAD, skips silence, and splits at pauses into segments of at most 25 seconds (`--max-segment` adjusts this limit). Continuous speech is split near a low-energy frame toward the end of the window. Each segment is transcribed once and printed immediately when its request completes; output can be redirected to a text file. Decoding and VAD scanning finish before the first request; individual requests do not stream tokens.
 
 ## Settings and diagnostics
 
