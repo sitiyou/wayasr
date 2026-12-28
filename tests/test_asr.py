@@ -225,8 +225,9 @@ def test_aligned_sentence_preserves_unconfirmed_tail_until_next_recognition():
     output = SubtitleOutput(view, overlay)
     output.update("第一句。第二句还在说")
     output.update("第一句。", final=True, end=False, preserve_tail=True)
+    view.sentence.assert_called_once_with("第一句。")
+    overlay.sentence.assert_not_called()
     for sink in (view, overlay):
-        sink.sentence.assert_called_once_with("第一句。")
         sink.partial.assert_called_with("第二句还在说")
     assert output.pending == ""
     output.update("第二句换了说法")

@@ -1,57 +1,102 @@
-import logging
+import threading
+from unittest.mock import Mock
 
-from wayasr import diagnostics
-from wayasr.alignment import aligned_cut
-from types import SimpleNamespace
+from click.testing import CliRunner
+import pytest
+
+from wayasr import cli, diagnostics, live
 
 
-def test_alignment_failure_details_are_logged_only_to_file(tmp_path, monkeypatch, capsys):
-    logger = logging.Logger("test-alignment", level=logging.ERROR)
-    logger.propagate = False
-    monkeypatch.setattr(diagnostics, "logger", logger)
-    monkeypatch.setattr(diagnostics, "user_state_path", lambda *args, **kwargs: tmp_path)
-    try:
+def test_info_logs_late_preview_on_stdout(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("WAYASR_LOG", "INFO")
+    entered, release = threading.Event(), threading.Event()
+
+    def transcribe(audio):
+        if len(audio) == 1024:
+            entered.set()
+            assert release.wait(5)
+            return "过期的预览"
+        return "最终字幕。"
+
+    client, desktop = Mock(), Mock()
+    client.transcribe.side_effect = transcribe
+    with diagnostics.live_logging():
+        worker = live.TranscriptionWorker(client, overlay=desktop)
         try:
-            aligned_cut([SimpleNamespace(text="hello", start_time=-1, end_time=3)],
-                        "hello.", "hello.", 2)
-        except ValueError as error:
-            diagnostics.log_alignment_failure(error)
-        content = (tmp_path / "alignment.log").read_text()
-        assert "Forced alignment failed:" in content
-        assert "word[0]='hello'" in content
-        assert "start=-1.0, end=3.0, audio_duration=2" in content
-        assert "previous_start=0.0, previous_end=0.0" in content
-        assert "Traceback" in content
-        assert capsys.readouterr() == ("", "")
-        handler, = logger.handlers
-        assert handler.maxBytes == 2 * 1024 * 1024
-        assert handler.backupCount == 2
-    finally:
-        for handler in logger.handlers:
-            handler.close()
+            worker.submit(bytes(1024), 0)
+            assert entered.wait(5)
+            worker.submit(bytes(2048), 0, final=True)
+        finally:
+            release.set()
+            worker.close()
+    content, err = capsys.readouterr()
+    assert not err
+    assert not (tmp_path / "user-state").exists()
+    assert "submit segment=0 frames=1" in content
+    assert "asr-inference" in content and "wait_ms=" in content and "elapsed_ms=" in content
+    assert "drop preview segment=0 reason=stale" in content
+    assert "result segment=0 frames=2 final=True source=asr" in content
+    assert "commit lines=1" in content
+    assert "过期的预览" not in content
+    assert content.count("最终字幕。") == 1
+    desktop.sentence.assert_called_once_with("最终字幕。")
 
 
-def test_log_directory_failure_is_silent(tmp_path, monkeypatch, capsys):
-    logger = logging.Logger("test-alignment")
-    monkeypatch.setattr(diagnostics, "logger", logger)
-    path = tmp_path / "not-a-directory"
-    path.write_text("occupied")
-    monkeypatch.setattr(diagnostics, "user_state_path", lambda *args, **kwargs: path)
-    diagnostics.log_alignment_failure(ValueError("invalid timestamps"))
-    assert capsys.readouterr() == ("", "")
+def test_live_log_text_opt_in_is_session_local(tmp_path, monkeypatch):
+    def capture(args):
+        live.SubtitleOutput(view=Mock()).update("隐私测试")
+
+    monkeypatch.setattr(live.shutil, "which", lambda _: "/usr/bin/parec")
+    monkeypatch.setattr(live, "capture", capture)
+    for level in ("debug", "INFO", None):
+        result = CliRunner().invoke(cli.main, ["live"], env={"WAYASR_LOG": level})
+        assert result.exit_code == 0, result.output
+        if level is None:
+            assert not result.output
+        else:
+            assert result.stdout.count("session started") == 1
+            assert result.stdout.count("session stopped") == 1
+            assert result.stdout.count("preview stable=0") == 1
+            assert ("隐私测试" in result.stdout) == (level == "debug")
+    assert not (tmp_path / "user-state").exists()
 
 
-def test_log_write_failure_is_silent(tmp_path, monkeypatch, capsys):
-    handler = diagnostics.FileOnlyHandler(tmp_path / "alignment.log")
-    logger = logging.Logger("test-alignment")
-    logger.addHandler(handler)
+def test_invalid_log_mode_stops_before_capture(monkeypatch):
+    capture = Mock()
+    monkeypatch.setattr(live, "capture", capture)
+    result = CliRunner().invoke(cli.main, ["live"], env={"WAYASR_LOG": "typo"})
+    assert result.exit_code == 1
+    assert "WAYASR_LOG must be DEBUG" in result.output
+    capture.assert_not_called()
 
-    def fail(record):
-        raise OSError("disk full")
 
-    monkeypatch.setattr(handler, "shouldRollover", fail)
-    try:
-        logger.error("failure")
-        assert capsys.readouterr() == ("", "")
-    finally:
-        handler.close()
+@pytest.mark.parametrize("level", ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"])
+def test_alignment_failure_respects_stdout_level(level, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("WAYASR_LOG", level)
+    aligner = Mock()
+    aligner.cut.side_effect = ValueError("invalid timestamps for private word")
+    with diagnostics.live_logging():
+        worker = live.TranscriptionWorker(Mock(), view=Mock(), aligner=aligner)
+        try:
+            worker.request_cut(bytes(1024 * 170), "第一句。后文", 0, (0, "第一句。其他"))
+        finally:
+            worker.close()
+    out, err = capsys.readouterr()
+    assert not err
+    assert ("WARNING wayasr.live" in out) == (level in ("DEBUG", "INFO", "WARNING"))
+    assert ("private word" in out) == (level == "DEBUG")
+    assert ("Traceback" in out) == (level == "DEBUG")
+    assert not (tmp_path / "user-state").exists()
+
+
+def test_plain_previews_leave_diagnostics_on_separate_lines(monkeypatch, capsys):
+    monkeypatch.setenv("WAYASR_LOG", "INFO")
+    with diagnostics.live_logging():
+        output = live.SubtitleOutput()
+        output.update("预览")
+        output.update("完成。", final=True)
+    out, err = capsys.readouterr()
+    assert not err
+    assert "\r" not in out
+    assert "预览" in out.splitlines()
+    assert "完成。" in out.splitlines()

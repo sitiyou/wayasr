@@ -96,7 +96,7 @@ wayasr live --overlay
 wayasr live --overlay --overlay-font-size 48 --overlay-duration 10
 ```
 
-The overlay shows live subtitles at the bottom of the desktop. Unchanged captions expire after eight seconds by default. The terminal prints only completed lines.
+The overlay shows live subtitles at the bottom of the desktop. Unchanged captions expire after eight seconds by default. When a preview contains a completed sentence followed by more speech, the overlay keeps the remaining words visible. The terminal prints every completed line.
 
 <details>
 <summary>How does WayASR handle fast or continuous speech?</summary>
@@ -165,6 +165,18 @@ Command-line options take precedence over supported environment variables, then 
 | --- | --- |
 | `~/.config/wayasr/config.json` | Active configuration and saved inactive local settings under `local_backends` |
 | `~/.local/share/wayasr/models/` | Default model directory |
-| `~/.local/state/wayasr/alignment.log` | Rotating alignment diagnostics, which may contain recognized words |
 
-The paths follow the corresponding XDG environment variables. If live recognition falls behind, try the 0.6B model or a longer preview interval. If captions split unexpectedly, check the alignment log and the live segment limit.
+The paths follow the corresponding XDG environment variables.
+
+### Live diagnostics
+
+`WAYASR_LOG` sets the minimum log level for `wayasr live`. Choose `DEBUG`, `INFO`, `WARNING` (default), `ERROR` or `CRITICAL`. Logs go to stdout alongside terminal captions. WayASR saves no log files. Debug output can include private speech and alignment details.
+
+```sh
+WAYASR_LOG=INFO wayasr live --overlay   # Show request timing and subtitle updates
+WAYASR_LOG=DEBUG wayasr live --overlay  # Include recognized and displayed text
+```
+
+Follow a `segment` number from `submit` to `result` to compare queue time (`wait_ms`) with recognition time (`elapsed_ms`). A `drop preview` entry marks a discarded result. An `overlay submit` entry marks an update sent to the desktop renderer.
+
+If live recognition falls behind, try the 0.6B model or a longer preview interval. If captions split unexpectedly, check the alignment events and the live segment limit.

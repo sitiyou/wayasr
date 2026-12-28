@@ -1,27 +1,33 @@
+from contextlib import contextmanager
 import logging
-from logging.handlers import RotatingFileHandler
-
-from platformdirs import user_state_path
-
-
-class FileOnlyHandler(RotatingFileHandler):
-    def handleError(self, record):
-        pass
+import os
+import sys
 
 
-logger = logging.getLogger("wayasr.alignment")
-logger.propagate = False
-logger.addHandler(logging.NullHandler())
+class StdoutHandler(logging.StreamHandler):
+    def emit(self, record):
+        # Rich Live redirects stdout while the terminal display is active.
+        self.stream = sys.stdout
+        super().emit(record)
 
 
-def log_alignment_failure(error):
+@contextmanager
+def live_logging():
+    level = os.environ.get("WAYASR_LOG", "WARNING").upper()
+    if level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
+        raise ValueError("WAYASR_LOG must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+
+    logger = logging.getLogger("wayasr")
+    handler = StdoutHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s [%(threadName)s] %(message)s"))
+    previous_level, propagate = logger.level, logger.propagate
+    logger.setLevel(level)
+    logger.propagate = False
+    logger.addHandler(handler)
     try:
-        if not any(isinstance(handler, RotatingFileHandler) for handler in logger.handlers):
-            path = user_state_path("wayasr", appauthor=False) / "alignment.log"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            handler = FileOnlyHandler(path, maxBytes=2 * 1024 * 1024, backupCount=2, encoding="utf-8")
-            handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-            logger.addHandler(handler)
-        logger.error("Forced alignment failed: %s", error, exc_info=True)
-    except OSError:
-        pass
+        yield
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+        logger.propagate = propagate
+        handler.close()

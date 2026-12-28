@@ -170,7 +170,19 @@ def test_capture_prioritizes_punctuation_over_vad_and_hard_limit(monkeypatch, si
     frames = [index.to_bytes(2, "little") * 512 for index in range(170)]
     proc.stdout.read.side_effect = frames + [b""]
     cut = AlignedCut(60, "第一句。") if aligned else 159
-    worker.take_cut.side_effect = [None] * 159 + [cut] + [None] * 10
+    worker.cuts.empty.side_effect = [True] * 159 + [False] + [True] * 10
+    worker.condition = threading.Lock()
+
+    def take_cut(segment):
+        assert worker.condition.locked()
+        return cut
+
+    def submit(audio, segment, **options):
+        if options.get("final") and segment == 0:
+            assert worker.condition.locked()
+
+    worker.take_cut.side_effect = take_cut
+    worker.submit.side_effect = submit
     monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=lambda: proc.stdout.read.call_count * 0.032))
     monkeypatch.setattr(live, "create_client", lambda *args: client)
     monkeypatch.setattr(live.subprocess, "Popen", lambda *args, **kwargs: proc)

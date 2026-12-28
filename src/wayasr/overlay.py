@@ -1,7 +1,11 @@
+import logging
 import os
 import sys
 import time
 import unicodedata
+
+
+logger = logging.getLogger(__name__)
 
 
 ASS_HEADER = """[Script Info]
@@ -61,14 +65,15 @@ class WaylandOverlay:
         self.controller = ApplicationController(namespace="wayasr")
         self.header = ASS_HEADER.format(font_size=font_size)
         self.max_chars = max(1, 960 // font_size)
-        self.end_time = f"0:{duration // 60:02d}:{duration % 60:02d}.00"
-        self.final_text = ""
+        self.duration = duration
+        self.start_ms = int(time.monotonic() * 1000)
+        self.preview = ""
 
     def __enter__(self):
         try:
             self.controller.set_ass_input(self.header)
             self.controller.set_status(paused=False, hidden=False, locked=True, target_fps=30,
-                                       start_time_ms=int(time.monotonic() * 1000))
+                                       start_time_ms=self.start_ms)
             self.controller.start()
         except BaseException:
             self.close()
@@ -85,19 +90,29 @@ class WaylandOverlay:
             self.controller.join()
 
     def partial(self, stable, pending=""):
-        if stable or pending:
-            text = ass_text(stable, pending, self.max_chars)
+        text = ass_text(stable, pending, self.max_chars)
+        # An empty preview can clear a preview but must never replay a final.
+        if text != self.preview:
+            self.render(text)
+            self.preview = text
         else:
-            text = ass_text(self.final_text, max_chars=self.max_chars)
-        self.render(text)
+            logger.info("overlay skip reason=unchanged")
 
     def sentence(self, text):
-        self.final_text = text
         self.render(ass_text(text, max_chars=self.max_chars))
+        self.preview = ""
 
     def render(self, text):
         content = self.header
+        end = None
         if text:
-            content += f"Dialogue: 0,0:00:00.00,{self.end_time},Default,,0,0,0,,{text}\n"
+            # Keep one playback clock. Sending a separate clock reset can
+            # leave the renderer with new content and the previous expiry.
+            elapsed_ms = int(time.monotonic() * 1000) - self.start_ms
+            seconds, cs = divmod(elapsed_ms // 10 + self.duration * 100, 100)
+            minutes, seconds = divmod(seconds, 60)
+            end = f"{minutes // 60}:{minutes % 60:02d}:{seconds:02d}.{cs:02d}"
+            content += f"Dialogue: 0,0:00:00.00,{end},Default,,0,0,0,,{text}\n"
         self.controller.set_ass_input(content)
-        self.controller.set_status(start_time_ms=int(time.monotonic() * 1000))
+        logger.info("overlay submit expires=%s", end)
+        logger.debug("overlay ass=%r", text)

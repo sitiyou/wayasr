@@ -134,9 +134,8 @@ def test_aligned_cut_rejects_tiny_prefix():
     assert len(segmenter.frames) == 170
 
 
-def test_failed_alignment_does_not_fall_back(monkeypatch):
-    log_failure = Mock()
-    monkeypatch.setattr("wayasr.live.log_alignment_failure", log_failure)
+def test_failed_alignment_does_not_fall_back(caplog):
+    caplog.set_level("DEBUG", logger="wayasr.live")
     aligner = Mock()
     aligner.cut.side_effect = ValueError("invalid timestamps")
     worker = TranscriptionWorker(Mock(), view=Mock(), aligner=aligner)
@@ -150,7 +149,7 @@ def test_failed_alignment_does_not_fall_back(monkeypatch):
         worker.request_cut(audio, "第一句。", 0, (0, "第一句。"))
         assert worker.take_cut(0) is None
         worker.view.show_error.assert_not_called()
-        log_failure.assert_called_once_with(aligner.cut.side_effect)
+        assert caplog.messages.count("Forced alignment failed: invalid timestamps") == 1
     finally:
         worker.close()
     aligner.close.assert_called_once()
@@ -194,8 +193,7 @@ def test_inflight_alignment_cannot_cut_a_finalized_segment():
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_slow_alignment_does_not_block_transcription_or_finalization(fails, monkeypatch):
-    monkeypatch.setattr("wayasr.live.log_alignment_failure", Mock())
+def test_slow_alignment_does_not_block_transcription_or_finalization(fails):
     entered, release, finalized = threading.Event(), threading.Event(), threading.Event()
     aligner = Mock()
 

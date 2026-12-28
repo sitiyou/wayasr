@@ -71,13 +71,65 @@ def test_overlay_stable_pending_final_and_expiry(controller):
     content = ctrl.set_ass_input.call_args.args[0]
     assert r"稳定{\c&HAAAAAA&}待确认" in content
     assert "0:00:08.00" in content
-    ctrl.set_status.assert_called_with(start_time_ms=12345)
+    ctrl.set_status.assert_not_called()
     view.sentence("最终结果。")
     view.partial("")
+    assert ctrl.set_ass_input.call_count == 2
     content = ctrl.set_ass_input.call_args.args[0]
     assert "最终结果。" in content
     assert "待确认" not in content
     assert r"{\c&HAAAAAA&}" not in content
+
+
+def test_overlay_uses_a_single_clock_across_expiry(controller, monkeypatch):
+    ctrl, _ = controller
+    with overlay.WaylandOverlay(duration=8) as view:
+        view.sentence("旧字幕。")
+        monkeypatch.setattr(overlay.time, "monotonic", lambda: 12.345 + 3599.5)
+        view.partial("")
+        assert ctrl.set_ass_input.call_count == 2  # header and first caption
+        view.partial("新字幕")
+        assert "0:00:00.00,1:00:07.50," in ctrl.set_ass_input.call_args.args[0]
+        view.partial("新字幕")
+        assert ctrl.set_ass_input.call_count == 3
+        ctrl.set_status.assert_called_once()
+
+
+def test_overlay_submits_only_the_retained_tail_on_alignment(controller, capsys):
+    ctrl, _ = controller
+    output = live.SubtitleOutput(overlay=overlay.WaylandOverlay())
+    output.update("第一句。第二句。后文还在说")
+    ctrl.reset_mock()
+    output.update("第一句。第二句。", final=True, end=False, preserve_tail=True)
+    ctrl.set_ass_input.assert_called_once()
+    content = ctrl.set_ass_input.call_args.args[0]
+    assert "后文还在说" in content
+    assert "第一句" not in content and "第二句" not in content
+    assert capsys.readouterr().out == "第一句。\n第二句。\n"
+
+
+def test_empty_preview_and_flush_never_restore_an_older_sentence(controller):
+    ctrl, _ = controller
+    desktop = overlay.WaylandOverlay()
+    output = live.SubtitleOutput(overlay=desktop)
+    output.update("旧字幕。上一句。", final=True)
+    ctrl.set_ass_input.assert_called_once()
+    assert "上一句。" in ctrl.set_ass_input.call_args.args[0]
+    output.update("新的预览")
+    ctrl.reset_mock()
+    output.update("")
+    output.flush()
+    ctrl.set_ass_input.assert_called_once_with(desktop.header)
+
+
+def test_overlap_only_preview_does_not_restart_last_caption(controller):
+    ctrl, _ = controller
+    output = live.SubtitleOutput(overlay=overlay.WaylandOverlay())
+    output.update("今天天气晴朗。", final=True)
+    output.update("天气晴朗", overlap=16)
+    output.update("天气晴朗", overlap=16, final=True)
+    output.flush()
+    ctrl.set_ass_input.assert_called_once()
 
 
 def test_overlay_text_cannot_inject_ass_events_or_tags(controller):
@@ -130,10 +182,11 @@ def test_subtitles_are_sent_to_both_views():
     output.update("你好世界")
     output.update("你好朋友")
     output.update("最终结果。", final=True)
-    assert tui.mock_calls == desktop.mock_calls
-    desktop.partial.assert_any_call("你好", "朋友")
-    desktop.sentence.assert_called_once_with("最终结果。")
-    desktop.partial.assert_called_with("")
+    for sink in (tui, desktop):
+        sink.partial.assert_any_call("你好", "朋友")
+        sink.sentence.assert_called_once_with("最终结果。")
+    tui.partial.assert_called_with("")
+    assert desktop.partial.call_count == 2
 
 
 def test_worker_sends_final_to_overlay_and_keeps_terminal_output(capsys):

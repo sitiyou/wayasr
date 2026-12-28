@@ -64,16 +64,14 @@ def test_no_punctuation_uses_alignment_only_under_pressure():
         worker.close()
 
 
-def test_alignment_must_leave_audio_for_unconfirmed_tail(monkeypatch):
-    failure = Mock()
-    monkeypatch.setattr("wayasr.live.log_alignment_failure", failure)
+def test_alignment_must_leave_audio_for_unconfirmed_tail(caplog):
     aligner = Mock()
     aligner.cut.return_value = 160
     worker = TranscriptionWorker(Mock(), view=Mock(), aligner=aligner)
     try:
         worker.request_cut(b"aa" * 512 * 160, "第一句。后文", 0, (0, "第一句。其他"))
         assert worker.take_cut(0) is None
-        failure.assert_called_once()
+        assert "alignment failed segment=0" in caplog.text
     finally:
         worker.close()
 
