@@ -9,14 +9,14 @@ from wayasr import live
 from wayasr.live import AlignedCut, AudioSegmenter, TranscriptionWorker
 
 
-def test_soft_cut_at_long_pause_after_five_seconds():
+def test_pause_after_five_seconds_closes_the_caption():
     segmenter = AudioSegmenter(468)
     frames = [index.to_bytes(2, "little") for index in range(156)]
     for index, frame in enumerate(frames):
         result = segmenter.push(frame, index < 146)
         if index < 155:
             assert result is None
-    assert result == (b"".join(frames), 0, False)
+    assert result == (b"".join(frames), 0, True)
     assert segmenter.frames == []
     assert segmenter.finish() is None
 
@@ -181,13 +181,14 @@ def test_capture_prioritizes_punctuation_over_vad_and_hard_limit(monkeypatch, si
     calls = worker.submit.call_args_list
     assert len(calls) == 3
     assert calls[0].args == (b"".join(frames[:159]), 0)
-    assert calls[0].kwargs == {"overlap": 0, "can_commit": True}
+    assert calls[0].kwargs == {"overlap": 0, "can_commit": True, "near_limit": False}
     committed = 60 if aligned else 159
     assert calls[1].args == (b"".join(frames[:committed]), 0)
     options = {"final_text": "第一句。"} if aligned else {}
     assert calls[1].kwargs == {"final": True, "overlap": 0, "end": False, **options}
-    assert calls[2].args == (b"".join(frames[committed - 16:]), 1)
-    assert calls[2].kwargs == {"final": True, "overlap": 16, "end": True}
+    overlap = 0 if aligned else 16
+    assert calls[2].args == (b"".join(frames[committed - overlap:]), 1)
+    assert calls[2].kwargs == {"final": True, "overlap": overlap, "end": True}
     worker.close.assert_called_once()
     proc.terminate.assert_called_once()
     proc.stdout.close.assert_called_once()

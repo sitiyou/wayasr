@@ -2,7 +2,6 @@ import shutil
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import queue
-import re
 import subprocess
 import sys
 import threading
@@ -10,16 +9,24 @@ import time
 import unicodedata
 from typing import NamedTuple
 
+from .agreement import SENTENCE_BOUNDARY, WORD, agreed_words, cut_prefix, keep_confirmed
 from .client import create_client
 from .diagnostics import log_alignment_failure
-
-
-SENTENCE_BOUNDARY = re.compile(r"[。！？]+[”’\"]*|(?<!\d)[.!?]+[\"']*(?=\s|$)")
 
 
 class AlignedCut(NamedTuple):
     chunks: int
     text: str
+
+
+class RecognitionRequest(NamedTuple):
+    audio: bytes
+    segment: int
+    overlap: int
+    end: bool
+    can_commit: bool
+    near_limit: bool
+    final_text: str | None
 
 
 class AudioSegmenter:
@@ -50,10 +57,9 @@ class AudioSegmenter:
         return None
 
     def fallback(self):
-        if self.silence >= 15:
+        # A pause ends the utterance even when the final text has no punctuation.
+        if self.silence >= (10 if self.can_commit else 15):
             return self.finish()
-        if len(self.frames) >= self.soft_chunks and self.silence >= 10:
-            return self._cut(len(self.frames))
         if len(self.frames) < self.max_chunks:
             return None
         candidates = []
@@ -76,7 +82,9 @@ class AudioSegmenter:
         if (not minimum <= cut <= len(self.frames)
                 or sum(self.voiced[self.overlap:cut]) < 5):
             return None
-        return self._cut(cut, self.overlap_chunks)
+        # An aligned word already owns its audio. Replay context only for
+        # estimated boundaries, where a word might straddle the cut.
+        return self._cut(cut, 0 if aligned else self.overlap_chunks)
 
     def _cut(self, cut, overlap=0):
         result = self._result(cut, False)
@@ -109,6 +117,7 @@ class SubtitleOutput:
         self.dynamic_terminal = view is None and overlay is None
         self.views = tuple(sink for sink in (view, overlay) if sink is not None)
         self.previous = ""
+        self.confirmed = ""
         self.pending = ""
         self.last_final = ""
 
@@ -125,7 +134,7 @@ class SubtitleOutput:
                 prefix = current_text[:size]
                 start = previous[-size][0]
                 prefix_end = current[size - 1][0] + 1
-                if (previous_text.endswith(prefix)
+                if (previous_text[-size:].casefold() == prefix.casefold()
                         and len(set(prefix)) >= 3
                         and not (prefix[-1].isascii() and prefix[-1].isalnum()
                                  and prefix_end < len(text)
@@ -136,11 +145,11 @@ class SubtitleOutput:
                     text = text[current[size][0]:] if size < len(current) else ""
                     break
         if not final:
-            stable = 0
-            for left, right in zip(self.previous, text):
-                if left != right:
-                    break
-                stable += 1
+            text = keep_confirmed(self.confirmed, text)
+            candidate = agreed_words(self.previous, text)
+            if len(candidate) > len(self.confirmed):
+                self.confirmed = candidate
+            stable = len(self.confirmed)
             self.previous = text
             for view in self.views:
                 view.partial(self.pending + text[:stable], text[stable:])
@@ -151,6 +160,9 @@ class SubtitleOutput:
             tail = ""
             if preserve_tail and not end and self.previous.startswith(text):
                 tail = self.previous[len(text):].lstrip()
+            if end:
+                text = keep_confirmed(self.confirmed, text, final=True)
+            self.confirmed = self.confirmed[len(text):].lstrip() if tail else ""
             self.previous = tail
             self.last_final = text
             separator = " " if self.pending and text and self.pending[-1].isascii() and text[0].isascii() else ""
@@ -166,6 +178,11 @@ class SubtitleOutput:
             if end:
                 self.flush()
             else:
+                # Under buffer pressure a cut may have no sentence terminator.
+                # Publish the line without inventing punctuation or losing the tail.
+                if preserve_tail and self.pending:
+                    self.sentence(self.pending)
+                    self.pending = ""
                 for view in self.views:
                     view.partial(self.pending + tail)
                 if self.dynamic_terminal:
@@ -202,6 +219,7 @@ class TranscriptionWorker:
         self.partial = None
         self.cuts = queue.SimpleQueue()
         self.previous_partial = None
+        self.stable_snapshot = None
         self.condition = threading.Condition()
         self.closed = False
         self.segment = 0
@@ -211,15 +229,17 @@ class TranscriptionWorker:
         self.thread = threading.Thread(target=self.run, name="asr-inference")
         self.thread.start()
 
-    def submit(self, audio, segment, final=False, overlap=0, end=True, can_commit=False, final_text=None):
+    def submit(self, audio, segment, final=False, overlap=0, end=True, can_commit=False,
+               final_text=None, near_limit=False):
+        request = RecognitionRequest(audio, segment, overlap, end, can_commit, near_limit, final_text)
         with self.condition:
             self.segment = segment
             if final:
                 self.partial = None
-                self.finals.put_nowait((audio, segment, overlap, end, can_commit, final_text))
+                self.finals.put_nowait(request)
                 self.finalized_segment = segment
             else:
-                self.partial = (audio, segment, overlap, end, can_commit, final_text)
+                self.partial = request
             self.condition.notify()
 
     def take_cut(self, segment):
@@ -229,35 +249,62 @@ class TranscriptionWorker:
             except queue.Empty:
                 return None
             if candidate == segment:
+                # Alignment may complete between two previews. Discard a
+                # boundary superseded before capture gets to consume it.
+                if isinstance(cut, AlignedCut):
+                    with self.condition:
+                        latest = self.previous_partial
+                        if latest and latest[0] == segment and not latest[1].startswith(cut.text):
+                            continue
                 return cut
 
-    def request_cut(self, audio, text, segment, previous):
+    def request_cut(self, audio, text, segment, previous, near_limit=False):
         if previous is None or previous[0] != segment:
             return
-        stable = 0
-        for left, right in zip(previous[1], text):
-            if left != right:
-                break
-            stable += 1
-        ends = [match.end() for match in SENTENCE_BOUNDARY.finditer(text) if match.end() <= stable]
-        if not ends:
+        prefix = cut_prefix(previous[1], text, near_limit and self.aligner is not None)
+        if not prefix:
             return
-        prefix = text[:ends[-1]]
         cut = None
         if self.aligner is not None and self.alignment_attempt != (segment, prefix):
             self.alignment_attempt = (segment, prefix)
             try:
                 if not self.client.language:
                     self.aligner.language = self.client.detected_language
-                cut = AlignedCut(self.aligner.cut(audio, text, prefix), prefix)
+                chunks = self.aligner.cut(audio, text, prefix)
+                if WORD.search(text, len(prefix)) and chunks >= len(audio) // 1024:
+                    raise ValueError("Alignment leaves no audio for the remaining transcript")
+                cut = AlignedCut(chunks, prefix)
             except Exception as error:
                 log_alignment_failure(error)
         if self.aligner is None and cut is None and previous[1] == text and len(prefix) == len(text):
             cut = len(audio) // 1024
         if cut is not None:
             with self.condition:
-                if segment == self.segment and segment > self.finalized_segment and not self.closed:
-                    self.cuts.put((segment, cut))
+                if segment != self.segment or segment <= self.finalized_segment or self.closed:
+                    return
+                self.cuts.put((segment, cut))
+
+    def _publish(self, request, text, final, reused):
+        previous = self.previous_partial
+        segment, overlap, end = request.segment, request.overlap, request.end
+        if reused and text and previous and previous[0] == segment:
+            # Use the confirmed spelling on screen when the
+            # aligner saw revised punctuation or casing.
+            raw = previous[1]
+            tail = raw[len(text):]
+            display = self.output.previous
+            if raw.startswith(text) and display.endswith(tail):
+                text = display[:len(display) - len(tail)]
+                overlap = 0  # Display text was already deduplicated.
+        self.output.update(text, final, overlap, end,
+                           preserve_tail=final and reused)
+        if final and not end and not reused and self.output.pending:
+            # A hard cut can be the last event for a long time.
+            self.output.flush()
+        self.stable_snapshot = None
+        if not final and text and previous == (segment, text):
+            self.stable_snapshot = (segment, request.audio)
+        self.previous_partial = None if final else (segment, text)
 
     def run(self):
         try:
@@ -267,32 +314,33 @@ class TranscriptionWorker:
                         lambda: self.closed or not self.finals.empty() or self.partial is not None
                     )
                     if not self.finals.empty():
-                        audio, segment, overlap, end, can_commit, final_text = self.finals.get_nowait()
+                        request = self.finals.get_nowait()
                         final = True
                     elif self.partial is not None:
-                        audio, segment, overlap, end, can_commit, final_text = self.partial
+                        request = self.partial
                         self.partial = None
                         final = False
                     else:
                         return
+                audio, segment, final_text = request.audio, request.segment, request.final_text
                 started = time.perf_counter()
                 if self.view:
                     self.view.set_status("Transcribing")
                 try:
+                    if final and final_text is None and self.stable_snapshot == (segment, audio):
+                        final_text = self.previous_partial[1]
                     text = final_text if final and final_text is not None else self.client.transcribe(audio)
                     with self.condition:
                         stale = segment != self.segment or segment <= self.finalized_segment or self.closed
                         if final or not stale:
-                            self.output.update(text, final, overlap, end,
-                                               preserve_tail=final and final_text is not None)
                             previous = self.previous_partial
-                            self.previous_partial = None if final else (segment, text)
-                    if not final and not stale and can_commit:
+                            self._publish(request, text, final, final_text is not None)
+                    if not final and not stale and request.can_commit:
                         if self.alignment_executor is None:
                             self.request_cut(audio, text, segment, previous)
                         elif self.alignment_future is None or self.alignment_future.done():
                             self.alignment_future = self.alignment_executor.submit(
-                                self.request_cut, audio, text, segment, previous
+                                self.request_cut, audio, text, segment, previous, request.near_limit
                             )
                     if final and final_text is None:
                         duration = len(audio) / 32000
@@ -300,6 +348,11 @@ class TranscriptionWorker:
                         if self.view:
                             self.view.metrics(duration, elapsed, self.finals.qsize())
                 except Exception as error:
+                    if final:
+                        # A failed window cannot be a baseline for the next one.
+                        self.previous_partial = self.stable_snapshot = None
+                        self.output.previous = self.output.confirmed = self.output.last_final = ""
+                        self.output.flush()
                     if self.view:
                         self.view.show_error(error)
                     else:
@@ -422,8 +475,9 @@ def capture(args, overlay=None):
                 submit_final(result, final_text)
             elif (args.partial_interval and sum(segmenter.voiced[segmenter.overlap:]) >= 5
                   and time.monotonic() - last_partial >= args.partial_interval):
+                near_limit = aligner is not None and len(segmenter.frames) >= 0.8 * segmenter.max_chunks
                 worker.submit(b"".join(segmenter.frames), segment, overlap=segmenter.overlap,
-                              can_commit=segmenter.can_commit)
+                              can_commit=segmenter.can_commit or near_limit, near_limit=near_limit)
                 last_partial = time.monotonic()
     except KeyboardInterrupt:
         pass

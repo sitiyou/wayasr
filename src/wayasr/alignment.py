@@ -27,6 +27,8 @@ def aligned_cut(items, text, prefix, duration):
                 f"start={start!r}, end={end!r}, audio_duration={duration!r}, "
                 f"previous_start={previous_start!r}, previous_end={previous_end!r}"
             )
+        if boundary is not None and (start < boundary or boundary >= duration):
+            raise ValueError("Aligned prefix overlaps the next word or leaves no audio for it")
         token = normalized_text(item.text)
         if not token:
             raise ValueError("Empty alignment token")

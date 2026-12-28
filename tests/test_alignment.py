@@ -115,18 +115,18 @@ def test_aligner_http_timeout_is_reported(monkeypatch):
     session.close.assert_called_once()
 
 
-def test_aligned_cut_can_commit_sentence_shorter_than_soft_window():
+def test_aligned_cut_removes_confirmed_audio_without_replay():
     segmenter = AudioSegmenter(200)
     frames = [index.to_bytes(2, "little") for index in range(170)]
     for frame in frames:
         segmenter.push(frame, True)
     assert segmenter.commit(60) is None
     assert segmenter.commit(60, aligned=True) == (b"".join(frames[:60]), 0, False)
-    assert segmenter.frames == frames[44:]
-    assert segmenter.finish() == (b"".join(frames[44:]), 16, True)
+    assert segmenter.frames == frames[60:]
+    assert segmenter.finish() == (b"".join(frames[60:]), 0, True)
 
 
-def test_aligned_cut_cannot_retain_more_context_than_committed_audio():
+def test_aligned_cut_rejects_tiny_prefix():
     segmenter = AudioSegmenter(200)
     for _ in range(170):
         segmenter.push(b"aa", True)
@@ -258,3 +258,9 @@ def test_aligner_requires_partial_recognition(options):
     result = CliRunner().invoke(main, ["live", *options])
     assert result.exit_code == 1
     assert "Forced alignment requires a positive --partial-interval." in result.output
+
+
+def test_aligned_cut_rejects_overlapping_next_word():
+    items = spans(("hello", 0.1, 0.8), ("next", 0.7, 1.0))
+    with pytest.raises(ValueError, match="overlaps"):
+        aligned_cut(items, "hello. next", "hello.", 2.0)
