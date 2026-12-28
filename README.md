@@ -1,50 +1,147 @@
 # WayASR
 
-Local speech-to-text with live Linux captions, file transcription, and optional Wayland desktop subtitles. Inference runs in a separate **llama.cpp** or **audio.cpp** server, locally or on another machine.
+WayASR captions system audio or a microphone on Linux and transcribes audio files to plain text. Watch live captions in the terminal or display them over your Wayland desktop.
+
+Speech recognition runs in a separate [audio.cpp](https://github.com/0xShug0/audio.cpp) or [llama.cpp](https://github.com/ggml-org/llama.cpp) server using Qwen3-ASR. Run it locally on a CPU or GPU, or connect to an existing server. Audio goes to the server you select.
 
 ## Install
 
-Requires Python 3.10+. Python 3.12 is a practical choice for live captions.
+Use [uv](https://docs.astral.sh/uv/) to install from the repository. WayASR requires Python 3.10 or newer. Python 3.14 also supports the optional Wayland overlay.
 
 ```sh
-uv tool install 'wayasr[live]'
+git clone https://github.com/sitiyou/wayasr.git
+cd wayasr
+uv tool install --python 3.14 '.[live]'
 uv tool update-shell
 ```
 
-For file transcription and server management only, install `wayasr` without extras. Inference servers and their models are installed separately.
+For **Wayland subtitles**, use `uv tool install --python 3.14 '.[live,wayland]'` in place of the install command above. For **file transcription only**, use `uv tool install .`. Open a new terminal if your shell cannot find `wayasr`.
 
-Live capture requires Linux with PulseAudio or PipeWire-Pulse and `parec`:
+Live capture needs PulseAudio or PipeWire-Pulse and the `parec` command. Install `pulseaudio-utils` on Debian or Ubuntu, or `libpulse` on Arch Linux. File transcription does not need a sound server.
 
-```sh
-# Debian / Ubuntu
-sudo apt install pulseaudio-utils
-
-# Arch Linux
-sudo pacman -S libpulse
-```
-
-## Connect a server
+## Connect to a server
 
 ```sh
 wayasr config init
 ```
 
-Choose **Local service** or **Remote address**, then a backend:
+Use **↑/↓** to move, **Enter** to edit and **Esc** to go back. **Ctrl+U** clears a text field. The menu opens inline and preserves terminal history. Choose **Save configuration** to write your changes, or **Ctrl+C** to cancel. Setup downloads no models and starts no services.
 
-| Backend | Local requirements | Model setup |
+### Run a local server
+
+1. Install one of the server binaries below. Choose a build with support for your CPU or GPU and Qwen3-ASR.
+2. Select **Managed local service** and choose the matching **Backend**. A check mark beside **Server executable** means WayASR found an executable file. Select the row to type a command or browse for the binary.
+3. Choose **ASR model** and **Device**, then **Save configuration**. If you leave the device unset, WayASR asks you to choose one when saving.
+
+| Backend | Executable | Model setup |
 | --- | --- | --- |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) | A recent `llama-server` with Qwen3-ASR support | Download the ASR model and matching projector yourself |
-| [audio.cpp](https://github.com/0xShug0/audio.cpp) | `audiocpp_server` with Qwen3-ASR and, optionally, Qwen3-ForcedAligner support | Select presets for automatic download at server startup, or choose existing local files |
+| [audio.cpp](https://github.com/0xShug0/audio.cpp) | `audiocpp_server` | Choose a 0.6B or 1.7B Q8_0 preset, or select a local file. WayASR downloads missing presets when preparing the server. Optional forced alignment uses a second model. |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | `llama-server` | Download a matching ASR model and audio projector. Set **Advanced settings → Model directory** or select both files explicitly. |
 
-For llama.cpp, download `Qwen3-ASR-1.7B-Q8_0.gguf` and `mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` from [ggml-org/Qwen3-ASR-1.7B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF) into the model directory selected during setup. For audio.cpp, use its native model format; do not assume llama.cpp models are interchangeable.
+<details>
+<summary>Which llama.cpp files do I need?</summary>
 
-Initialization saves settings but does not download models or start a server. For a local connection, start it afterward:
+Choose both files from the same row and place them in the model directory.
+
+| Size | ASR model | Audio projector |
+| --- | --- | --- |
+| [0.6B](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF) | `Qwen3-ASR-0.6B-Q8_0.gguf` | `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` |
+| [1.7B](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF) | `Qwen3-ASR-1.7B-Q8_0.gguf` | `mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` |
+
+**Auto** looks for a complete pair at startup and prefers 1.7B if both pairs are present. Choose a specific size to pin the pair. The audio.cpp presets use a different model layout.
+
+</details>
+
+Start the server in the foreground and keep this terminal open.
 
 ```sh
 wayasr serve
 ```
 
-Keep that terminal running. Alternatively, install a Linux systemd user service:
+Run [live captions](#live-captions) or [transcribe a file](#transcribe-a-file) in another terminal. To run in the background instead, [install the systemd user service](#run-in-the-background).
+
+### Use an existing server
+
+Choose **Existing server** even if the server runs on the same machine. Select the backend and enter its root URL, such as `http://127.0.0.1:8087`. Omit the API endpoint path. For audio.cpp, enter the server's ASR model ID and, if enabled, its alignment model ID.
+
+Save and go straight to `wayasr live` or `wayasr transcribe`. WayASR skips local device discovery in this mode. The client has no API-key option.
+
+## Live captions
+
+`wayasr live` captures the default audio output. Play a video or podcast, then run one of these commands.
+
+```sh
+wayasr live                              # System audio
+wayasr live --source @DEFAULT_SOURCE@    # Default microphone
+wayasr live --language Chinese           # Specify the spoken language
+pactl list short sources                 # List names to use with --source
+```
+
+WayASR detects the language automatically unless you specify one. Normal text in the live preview shows words shared by successive recognition results. Dim text can still change. Press **Ctrl+C** to stop recording and finish pending requests.
+
+| Option | Effect |
+| --- | --- |
+| `--partial-interval 2` | Request previews every two seconds to reduce inference load. The default is one second. |
+| `--partial-interval 0` | Transcribe only completed segments. Turn off **Forced alignment** first. |
+| `--max-segment 8` | Limit the live audio buffer to about eight seconds. The default is 10, with a range of 1–25. |
+| `--plain` | Disable the Rich display and inference timing. The terminal still uses line updates. |
+| `--url URL` | Override the server address for this run. Use `--backend` separately to change the protocol. |
+
+### Wayland subtitles
+
+The overlay needs the `wayland` extra, an active Wayland session, Vulkan and a compositor that supports `wlr-layer-shell`.
+
+```sh
+wayasr live --overlay
+wayasr live --overlay --overlay-font-size 48 --overlay-duration 10
+```
+
+The overlay shows live subtitles at the bottom of the desktop. Unchanged captions expire after eight seconds by default. The terminal prints only completed lines.
+
+<details>
+<summary>How does WayASR handle fast or continuous speech?</summary>
+
+WayASR compares previews at word boundaries, keeping English technical names and version numbers together while allowing individual Chinese characters to stabilize. It keeps agreed text visible as the tail changes. A final result with no matching words can replace the preview.
+
+Silero VAD closes a segment after a 480 ms pause, or 320 ms after about five seconds of speech. With audio.cpp, **Forced alignment** can time a sentence ending shared by two previews. At 80% of the buffer limit, WayASR can also use a shared clause boundary or the end of an agreed word.
+
+An aligned cut releases the corresponding audio. If the buffer fills first, WayASR looks for a recent pause. Without one, it retains up to 512 ms of overlap to protect words at the cut. This can occasionally repeat a word. Alignment runs separately from recognition, so a slow or failed alignment request does not stop transcription.
+
+</details>
+
+## Transcribe a file
+
+```sh
+wayasr transcribe recording.wav
+wayasr transcribe meeting.flac > transcript.txt
+wayasr transcribe interview.mp3 --language English --max-segment 15 --timeout 180
+```
+
+WayASR decodes the file to mono 16 kHz PCM and scans it for speech before sending the first request. It skips silence, splits at pauses and looks for a quiet point when speech continues up to the segment limit. The default limit is 25 seconds. Set `--max-segment` to a value from 1 to 25.
+
+Each segment is transcribed once. WayASR prints the result as soon as that request finishes. Output is plain text without timestamps. Supported formats depend on libsndfile. Convert unsupported formats such as some AAC or M4A files to WAV first.
+
+## Local server settings
+
+Run `wayasr config init` again to edit individual settings. Each local backend remembers its last saved executable, model, device and startup options, including when you switch to an existing server. Only the active draft is saved. With redirected input or output, the editor uses numbered line prompts.
+
+| Advanced setting | Backend | What to choose |
+| --- | --- | --- |
+| **Port** | Both | Defaults to `8087`. Choose a free port if another server uses it. |
+| **CPU threads** | Both | Enter a positive count or `default` to let the backend choose. `--threads N` overrides this for `serve` and `service install`. |
+| **Idle unload (s)** | Both | Defaults to 180 seconds. Set `0` to keep models in memory between requests. |
+| **Load models** | audio.cpp | **On first use** defers loading until a request arrives. **At startup** moves that wait to server startup. |
+| **Alignment model** | audio.cpp | Select a preset or local model when forced alignment is enabled. |
+| **GPU layers** | llama.cpp | Enter `auto`, `all` or a nonnegative count. CPU mode forces zero and hides this option. |
+| **Flash Attention** | llama.cpp | Choose `auto`, `on` or `off`. |
+
+For lower first-request latency with audio.cpp, choose **At startup** and set **Idle unload (s)** to `0`. This keeps the models in RAM or VRAM while the server runs.
+
+**Apply changes** by restarting `wayasr serve` or rerunning `wayasr service install` for a managed background service. Saving the configuration alone leaves the running server unchanged.
+
+### Run in the background
+
+Stop any foreground server using the same port first. On Linux with systemd, install the service under your own account.
 
 ```sh
 wayasr service install
@@ -52,55 +149,7 @@ systemctl --user status wayasr.service
 journalctl --user -u wayasr.service -f
 ```
 
-`service install` enables and starts the service; running it again updates and restarts it. `wayasr service uninstall` removes the service but keeps models and application settings.
-
-For a remote connection, enter the server's **root URL**, such as `http://localhost:8087`, not an endpoint path. audio.cpp also requires the server's ASR model ID and, if enabled, alignment model ID. There is no API-key option; use a trusted network, SSH tunnel, or authenticated proxy rather than exposing an unprotected server publicly.
-
-## Live captions
-
-Capture system output by default, or select a microphone:
-
-```sh
-wayasr live
-wayasr live --language Chinese
-wayasr live --source @DEFAULT_SOURCE@
-pactl list short sources
-```
-
-Language is detected automatically unless specified. The terminal shows completed sentences and a revisable live transcript. Normal-colored live text is based on agreement between successive results; gray text is new or changed, **not a confidence score**. Text retained across an aligned cut stays visible in normal color and is compared with the next result.
-
-Useful options:
-
-| Option | Purpose |
-| --- | --- |
-| `--plain` | Disable the Rich interface; no inference timing lines |
-| `--partial-interval 2` | Request intermediate recognition every 2 seconds; default: 1 |
-| `--partial-interval 0` | Recognize completed audio segments only; incompatible with forced alignment |
-| `--max-segment 8` | Limit the audio buffer to about 8 seconds; default: 10, allowed range: 1–25 |
-| `--url URL` | Override the configured server address, not the backend |
-
-Press **Ctrl+C** to stop capture and finish pending work. Shutdown can take time while an inference or alignment request completes. Redirecting output disables the Rich interface, but plain mode still uses terminal line-update sequences; it is not an SRT or JSON export.
-
-### Wayland desktop subtitles
-
-Requires Linux, Python 3.14+, Vulkan, and a compositor supporting `wlr-layer-shell`:
-
-```sh
-uv tool install --force --python 3.14 'wayasr[live,wayland]'
-wayasr live --overlay
-wayasr live --overlay --plain --overlay-font-size 48 --overlay-duration 10
-```
-
-The optional `asslayer` integration displays bottom-centered live captions. With `--overlay`, the terminal prints only completed subtitle lines: no Rich interface or dynamic text updates. Desktop subtitles are off by default; unchanged captions expire after 8 seconds. Run inside an active Wayland session.
-
-## Transcribe a file
-
-```sh
-wayasr transcribe recording.wav
-wayasr transcribe recording.mp3 --language English --timeout 180
-```
-
-Audio is converted to mono 16 kHz PCM without changing the original file. Format support depends on libsndfile; AAC/M4A and video containers are not guaranteed. File mode scans the recording once with Silero VAD, skips silence, and splits at pauses into segments of at most 25 seconds (`--max-segment` adjusts this limit). Continuous speech is split near a low-energy frame toward the end of the window. Each segment is transcribed once and printed immediately when its request completes; output can be redirected to a text file. Decoding and VAD scanning finish before the first request; individual requests do not stream tokens.
+The install command enables and starts the service. Running it again regenerates the launch command and restarts the service. Use `wayasr service uninstall` to stop and remove it while keeping models and settings.
 
 ## Settings and diagnostics
 
@@ -110,23 +159,12 @@ wayasr live --help
 wayasr serve --help
 ```
 
-Precedence: **command-line options → supported environment variables → saved settings → built-in defaults**. `WAYASR_URL` overrides the server address; `WAYASR_MODEL_DIR` overrides the local model directory. Language, capture source, and desktop overlay are selected at runtime rather than saved by initialization.
+Command-line options take precedence over supported environment variables, then saved settings and built-in defaults. `WAYASR_URL` sets the client address. `WAYASR_MODEL_DIR` sets the llama.cpp model directory. Language, capture source and overlay preferences are chosen at runtime.
 
-Default Linux paths, honoring the corresponding XDG environment variables:
-
-| Content | Location |
+| Default Linux path | Contents |
 | --- | --- |
-| Configuration | `~/.config/wayasr/config.json` |
-| Models | `~/.local/share/wayasr/models/` |
-| Alignment diagnostics | `~/.local/state/wayasr/alignment.log` |
+| `~/.config/wayasr/config.json` | Active configuration and saved inactive local settings under `local_backends` |
+| `~/.local/share/wayasr/models/` | Default model directory |
+| `~/.local/state/wayasr/alignment.log` | Rotating alignment diagnostics, which may contain recognized words |
 
-Alignment failures are written only to rotating log files, not the terminal. Logs may contain recognized words. Local servers default to unloading idle models after 180 seconds; the next request may need to reload them.
-
-## Limitations
-
-- Live capture is Linux-only. File transcription does not require Linux audio capture tools.
-- Captions are revisable recognition results, not guaranteed verbatim transcripts. Short audio overlaps reduce cut-off words but can still produce repeated text.
-- Optional forced alignment is available with audio.cpp and can be selected during setup. It locates recognized text in audio; it does not correct recognition errors. Slow or failed alignment does not block subsequent ASR work; silence and maximum-length cuts remain available.
-- If recognition cannot keep up, use a faster model or device, increase the partial interval, or disable intermediate recognition (and forced alignment).
-
-For all commands and options, run `wayasr --help` or a subcommand's `--help`.
+The paths follow the corresponding XDG environment variables. If live recognition falls behind, try the 0.6B model or a longer preview interval. If captions split unexpectedly, check the alignment log and the live segment limit.
