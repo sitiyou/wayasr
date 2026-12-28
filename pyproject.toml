@@ -5,18 +5,19 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wayasr"
 version = "0.1.0"
-description = "Pause-aware live captions and WAV transcription powered by llama.cpp"
+description = "Live captions for Linux and audio file transcription with Qwen3-ASR via audio.cpp or llama.cpp. Show captions in the terminal or on your Wayland desktop."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "beaupy>=4.0.1",
     "click>=8.1",
+    "get-rich>=0.2,<0.3",
     "huggingface-hub>=0.24",
     "librosa>=0.11",
     "numpy>=1.24",
     "onnxruntime>=1.16",
     "platformdirs>=4.12.4",
     "requests>=2.31",
+    "rich>=14.2",
 ]
 
 [project.urls]
@@ -30,7 +31,7 @@ wayland = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "rich>=13"]
+dev = ["pytest>=8"]
 
 [project.scripts]
 wayasr = "wayasr.cli:main"

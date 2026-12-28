@@ -41,20 +41,6 @@ wheels = [
 ]
 
 [[package]]
-name = "beaupy"
-version = "4.0.1"
-source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
-dependencies = [
-    { name = "python-yakh" },
-    { name = "questo" },
-    { name = "rich" },
-]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/c5/5c/5ff6032a404f72111bb84eee68756235a6baecbd73811f77c4fae1476e85/beaupy-4.0.1.tar.gz", hash = "sha256:c2118ba6fdbbf4e7415c2477c43ee273d1365152d0a868e512585f251884ccba", size = 19939, upload-time = "2026-10-15T11:58:43.82Z" }
-wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/b9/4d/3347581e13a298db6ce5e4b6267483e1036b10bee3cdef26f6f6e0d035a2/beaupy-4.0.1-py3-none-any.whl", hash = "sha256:49a498ba29f0999acc37d944b915ab322051e7058bec0cc8c1f75bc5f27880c4", size = 19686, upload-time = "2026-10-15T11:58:42.669Z" },
-]
-
-[[package]]
 name = "certifi"
 version = "2026.10.23"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
@@ -386,6 +372,18 @@ wheels = [
 ]
 
 [[package]]
+name = "docstring-inheritance"
+version = "3.0.0"
+source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/73/64/d3c77997ddfa19281445c8ae8316d27b50b91fd250b09c6c87e18dfbc9b0/docstring_inheritance-3.0.0.tar.gz", hash = "sha256:3ee19b35549279a7a03e184d66e4d5b25e859ae67785e2e5373e224e1f874934", size = 30686, upload-time = "2025-12-11T06:43:08.599Z" }
+wheels = [
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/28/76/b42a11e16de9a8cecd950cbf8a92da20dcaf54648aa08b97f15233709f28/docstring_inheritance-3.0.0-py3-none-any.whl", hash = "sha256:1fbd9b1c8570b63e6670880504adb9c63fc1c8376725a312cf62b5d07728664d", size = 26498, upload-time = "2025-12-11T06:43:09.513Z" },
+]
+
+[[package]]
 name = "exceptiongroup"
 version = "1.3.1"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
@@ -441,6 +439,19 @@ source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/77/cd/9be253869fc42e764de7f3dedd6969af7d44ff9c3375214a3442a6f3fc08/fsspec-2026.9.0.tar.gz", hash = "sha256:0f08147951c8cb31d844c3547d631053b127863b60be04cf06e121333ee0e2fe", size = 333545, upload-time = "2026-09-18T17:50:42.825Z" }
 wheels = [
     { url = "https://pypi.tuna.tsinghua.edu.cn/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl", hash = "sha256:8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f", size = 221738, upload-time = "2026-09-18T17:50:41.341Z" },
+]
+
+[[package]]
+name = "get-rich"
+version = "0.2.0"
+source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
+dependencies = [
+    { name = "docstring-inheritance" },
+    { name = "rich" },
+]
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/7b/79/5c1bd4c83ba481cbb0b25aadf9eb17c21838dbb64ffb2ef8511fe952d029/get_rich-0.2.0.tar.gz", hash = "sha256:a86fd573e565b5b2ad78d9d8a72aab051ad3c0f5dca944778436966b4662fd19", size = 123772, upload-time = "2026-12-11T03:09:33.912Z" }
+wheels = [
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/0a/56/2eb0b27cf42e1d628b4232942649b4d9e316d67a49972fb070aa87602785/get_rich-0.2.0-py3-none-any.whl", hash = "sha256:c3c14811ba1592ca26124d4a2266eb1273d8598de25fef0ef1556ab18678ccfc", size = 97379, upload-time = "2026-12-11T03:09:32.802Z" },
 ]
 
 [[package]]
@@ -1384,15 +1395,6 @@ wheels = [
 ]
 
 [[package]]
-name = "python-yakh"
-version = "0.4.2"
-source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/a0/e5/dc0206d318ca7506624daba9460000818585e61bbe1797f2614e0dda847f/python_yakh-0.4.2.tar.gz", hash = "sha256:7c4b73e8e8ba8f36ca53ed963a3a035f0e11bfa429b807c9aca58105cfd151c0", size = 4039, upload-time = "2026-09-23T10:52:24.8Z" }
-wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/4f/ac/5c55846a02aaa9b419e3128342afa24a0e8c33c538b962e747596560d2dc/python_yakh-0.4.2-py3-none-any.whl", hash = "sha256:2aaecaada368a164e8bf334f9ebf7c565406f303ce4fea9f5d19311a3418e04f", size = 5912, upload-time = "2026-09-23T10:52:23.801Z" },
-]
-
-[[package]]
 name = "pyyaml"
 version = "6.0.3"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
@@ -1454,19 +1456,6 @@ wheels = [
     { url = "https://pypi.tuna.tsinghua.edu.cn/packages/da/92/1446574745d74df0c92e6aa4a7b0b3130706a4142b2d1a5869f2eaa423c6/pyyaml-6.0.3-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:16249ee61e95f858e83976573de0f5b2893b3677ba71c9dd36b9cf8be9ac6d65", size = 829923, upload-time = "2025-09-25T21:32:54.537Z" },
     { url = "https://pypi.tuna.tsinghua.edu.cn/packages/f0/7a/1c7270340330e575b92f397352af856a8c06f230aa3e76f86b39d01b416a/pyyaml-6.0.3-cp314-cp314t-win_amd64.whl", hash = "sha256:4ad1906908f2f5ae4e5a8ddfce73c320c2a1429ec52eafd27138b7f1cbe341c9", size = 174062, upload-time = "2025-09-25T21:32:55.767Z" },
     { url = "https://pypi.tuna.tsinghua.edu.cn/packages/f1/12/de94a39c2ef588c7e6455cfbe7343d3b2dc9d6b6b2f40c4c6565744c873d/pyyaml-6.0.3-cp314-cp314t-win_arm64.whl", hash = "sha256:ebc55a14a21cb14062aa4162f906cd962b28e2e9ea38f9b4391244cd8de4ae0b", size = 149341, upload-time = "2025-09-25T21:32:56.828Z" },
-]
-
-[[package]]
-name = "questo"
-version = "0.4.2"
-source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
-dependencies = [
-    { name = "python-yakh" },
-    { name = "rich" },
-]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/a8/e6/4a86ccd5710c2fddae92786f15f2c69637b417905ff239d7424b55e342cb/questo-0.4.2.tar.gz", hash = "sha256:bcc917c2f1a65872e2bd02e79e226a716fd2d68a1ebe0d23c1828aa116aa6da6", size = 10474, upload-time = "2025-11-30T13:08:59.403Z" }
-wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/04/9e/2669ac7d718539a3783c3a6c440b3440b68193b59d763d7f89d33c0b1e8e/questo-0.4.2-py3-none-any.whl", hash = "sha256:1afce34a638601b54fbd697e99e7551813fafb513fe523165394eb12f9607b43", size = 12442, upload-time = "2025-11-30T13:08:57.602Z" },
 ]
 
 [[package]]
@@ -2015,8 +2004,8 @@ name = "wayasr"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "beaupy" },
     { name = "click" },
+    { name = "get-rich" },
     { name = "huggingface-hub" },
     { name = "librosa", version = "0.11.0", source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }, marker = "python_full_version < '3.12'" },
     { name = "librosa", version = "1.0.0", source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }, marker = "python_full_version >= '3.12'" },
@@ -2028,6 +2017,7 @@ dependencies = [
     { name = "platformdirs", version = "4.12.4", source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }, marker = "python_full_version < '3.11'" },
     { name = "platformdirs", version = "4.13.5", source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "requests" },
+    { name = "rich" },
 ]
 
 [package.optional-dependencies]
@@ -2041,26 +2031,23 @@ wayland = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
-    { name = "rich" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "asslayer", marker = "python_full_version >= '3.14' and sys_platform == 'linux' and extra == 'wayland'", specifier = ">=0.1.0,<0.2.0" },
-    { name = "beaupy", specifier = ">=4.0.1" },
     { name = "click", specifier = ">=8.1" },
+    { name = "get-rich", specifier = ">=0.2,<0.3" },
     { name = "huggingface-hub", specifier = ">=0.24" },
     { name = "librosa", specifier = ">=0.11" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "onnxruntime", specifier = ">=1.16" },
     { name = "platformdirs", specifier = ">=4.12.4" },
     { name = "requests", specifier = ">=2.31" },
+    { name = "rich", specifier = ">=14.2" },
     { name = "rich", marker = "extra == 'live'", specifier = ">=13" },
 ]
 provides-extras = ["live", "wayland"]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8" },
-    { name = "rich", specifier = ">=13" },
-]
+dev = [{ name = "pytest", specifier = ">=8" }]

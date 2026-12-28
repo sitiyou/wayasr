@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from unittest.mock import Mock
 
 from click.testing import CliRunner
@@ -57,10 +59,10 @@ def test_saved_server_defaults_and_explicit_override(monkeypatch):
 
 
 def test_interactive_initialization_and_show(monkeypatch, tmp_path):
-    monkeypatch.setattr(cli.shutil, "which", lambda binary: None)
+    monkeypatch.setattr(cli.shutil, "which", lambda binary: "/bin/llama-server")
     models = tmp_path / "model directory"
     monkeypatch.setattr(cli, "available_devices", lambda *args: {"CPU": "none"})
-    answers = ["Local service", "llama.cpp", "llama-server", str(models), "CPU", "9000", "y"]
+    answers = ["6", "4", str(models), "1", "9000", "", "5", "1", "s"]
     runner = CliRunner()
     result = runner.invoke(cli.main, ["config", "init"], input="\n".join(answers) + "\n")
     assert result.exit_code == 0, result.output
@@ -68,7 +70,7 @@ def test_interactive_initialization_and_show(monkeypatch, tmp_path):
     assert saved["url"] == "http://127.0.0.1:9000"
     assert saved["server"]["port"] == 9000
     assert saved["server"]["model_dir"] == str(models)
-    assert saved["server"]["server_bin"] == "llama-server"
+    assert saved["server"]["server_bin"] == "/bin/llama-server"
     assert "client" not in saved
     assert "live" not in saved
     assert saved["server"]["idle_seconds"] == 180
@@ -83,41 +85,44 @@ def test_interactive_initialization_and_show(monkeypatch, tmp_path):
 def test_init_existing_api_skips_server_setup(monkeypatch, existing):
     if existing:
         config.save_config(existing)
-    monkeypatch.setattr(cli.shutil, "which", Mock(side_effect=AssertionError("Must not resolve a local server")))
-    answers = (["y"] if existing else []) + ["Remote address", "llama.cpp", "https://asr.example.test", "y"]
+    monkeypatch.setattr(cli, "available_devices", Mock(side_effect=AssertionError("Must not run a local server")))
+    answers = ["1", "2", "3", "https://asr.example.test", "s"]
     result = CliRunner().invoke(cli.main, ["config", "init"], input="\n".join(answers) + "\n")
     assert result.exit_code == 0, result.output
     saved = config.load_config()
     assert saved["url"] == "https://asr.example.test"
+    if existing:
+        assert saved.pop("local_backends") == {"llama.cpp": {"server": existing["server"]}}
     assert saved == {"connection": "remote", "backend": "llama.cpp", "url": "https://asr.example.test"}
     assert "Model directory" not in result.output
     assert "service install" not in result.output
-    assert "Ready to transcribe" in result.output
+    assert "Saved. Service: https://asr.example.test" in result.output
 
 
 def test_init_abort_keeps_previous_config():
     config.save_config({"url": "http://localhost:9000"})
     before = config.config_path().read_bytes()
-    result = CliRunner().invoke(cli.main, ["config", "init"], input="n\n")
-    assert result.exit_code != 0
+    result = subprocess.run([sys.executable, "-m", "wayasr", "config", "init"],
+                            input="3\nhttp://changed\n", capture_output=True, text=True, timeout=5)
+    assert result.returncode != 0 and "Aborted" in result.stderr
     assert config.config_path().read_bytes() == before
 
 
 def test_reinitialization_preserves_remote_url_and_can_cancel():
     config.save_config({"url": "https://remote.example.test:9000"})
     runner = CliRunner()
-    result = runner.invoke(cli.main, ["config", "init"], input="y\nRemote address\nllama.cpp\n\ny\n")
+    result = runner.invoke(cli.main, ["config", "init"], input="3\n\ns\n")
     assert result.exit_code == 0, result.output
     assert config.load_config()["url"] == "https://remote.example.test:9000"
     before = config.config_path().read_bytes()
-    result = runner.invoke(cli.main, ["config", "init"], input="y\nRemote address\nllama.cpp\n\nn\n")
-    assert result.exit_code != 0
+    result = runner.invoke(cli.main, ["config", "init"], input="3\nhttp://changed\nq\ny\n")
+    assert result.exit_code == 0
     assert config.config_path().read_bytes() == before
 
 
 def test_init_cancel_does_not_save():
-    result = CliRunner().invoke(cli.main, ["config", "init"], input="Remote address\nllama.cpp\nhttp://remote\nn\n")
-    assert result.exit_code != 0
+    result = CliRunner().invoke(cli.main, ["config", "init"], input="1\n2\n3\nhttp://remote\nq\ny\n")
+    assert result.exit_code == 0
     assert not config.config_path().exists()
 
 

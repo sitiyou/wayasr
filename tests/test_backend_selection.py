@@ -50,7 +50,7 @@ def test_remote_alignment_and_runtime_overrides(monkeypatch):
     import wayasr.live
 
     result = CliRunner().invoke(cli.main, ["config", "init"], input=(
-        "Remote address\naudio.cpp\nhttp://server\nrecognizer\ny\naligner\ny\n"))
+        "1\n2\n2\n2\n3\nhttp://server\n4\nrecognizer\n5\n1\n6\naligner\ns\n"))
     assert result.exit_code == 0, result.output
     run = Mock()
     monkeypatch.setattr(wayasr.live, "run", run)

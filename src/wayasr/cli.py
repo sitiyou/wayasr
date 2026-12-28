@@ -12,11 +12,13 @@ import click
 import requests
 
 from .client import create_client
-from .config import config_path, default_model_dir, load_config, save_config, server_config
+from .config import config_path, default_model_dir, load_config
 
 
 MODEL_NAME = "Qwen3-ASR-1.7B-Q8_0.gguf"
 MMPROJ_NAME = "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf"
+MODEL_NAME_0_6B = "Qwen3-ASR-0.6B-Q8_0.gguf"
+MMPROJ_NAME_0_6B = "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf"
 
 
 def server_options(command):
@@ -26,6 +28,7 @@ def server_options(command):
         click.option("--model", type=click.Path(path_type=Path), help="Override the ASR GGUF path."),
         click.option("--mmproj", type=click.Path(path_type=Path), help="Override the matching projector path."),
         click.option("--device", help="llama.cpp device: ROCm0, CUDA0, Vulkan0, or none for CPU."),
+        click.option("--threads", type=click.IntRange(1, 2147483647), help="CPU threads (backend default if unset)."),
         click.option("--gpu-layers", default="99", show_default=True),
         click.option("--flash-attn", type=click.Choice(["on", "off", "auto"]), default="auto", show_default=True),
         click.option("--host", default="127.0.0.1", show_default=True),
@@ -62,21 +65,40 @@ def command_errors(command):
 
 AUDIO_ASR_MODEL = "Qwen3-ASR-1.7B Q8_0"
 AUDIO_ALIGNER_MODEL = "Qwen3-ForcedAligner-0.6B Q8_0"
+AUDIO_ASR_MODEL_0_6B = "Qwen3-ASR-0.6B Q8_0"
+
+AUDIO_ASR_PRESETS = {
+    AUDIO_ASR_MODEL: "Qwen3-ASR-1.7B-GGUF/qwen3-asr-1.7b-q8_0.gguf",
+    AUDIO_ASR_MODEL_0_6B: "Qwen3-ASR-0.6B-GGUF/qwen3-asr-0.6b-q8_0.gguf",
+    "Qwen3-ASR-0.7B Q8_0": "Qwen3-ASR-0.6B-GGUF/qwen3-asr-0.6b-q8_0.gguf",
+}
+AUDIO_ALIGNER_PRESETS = {
+    AUDIO_ALIGNER_MODEL: "Qwen3-ForcedAligner-0.6B-GGUF/qwen3-forced-aligner-0.6b-q8_0.gguf",
+}
+AUDIO_ASR_MODELS = [AUDIO_ASR_MODEL, AUDIO_ASR_MODEL_0_6B]
+
+
+def audio_filename(model, *, aligner=False):
+    presets = AUDIO_ALIGNER_PRESETS if aligner else AUDIO_ASR_PRESETS
+    filename = presets.get(model)
+    if not filename and not aligner:
+        normalized = model.strip().lower()
+        if normalized in ("qwen3-asr-0.6b", "qwen3-asr-0.7b", "0.6b", "0.7b", "qwen3asr-0.6b", "qwen3asr-0.7b", "qwen3_asr_0_6b", "qwen3_asr_0_7b"):
+            filename = AUDIO_ASR_PRESETS[AUDIO_ASR_MODEL_0_6B]
+        elif normalized in ("qwen3-asr-1.7b", "1.7b", "qwen3asr-1.7b", "qwen3_asr_1_7b"):
+            filename = AUDIO_ASR_PRESETS[AUDIO_ASR_MODEL]
+    if not filename:
+        raise ValueError(f"Unknown model: {model}. Select a preset or a local model with 'wayasr config init'.")
+
+    return filename
 
 
 def resolve_audio_model(model, *, aligner=False):
     if Path(model).is_absolute():
         return model
-
+    filename = audio_filename(model, aligner=aligner)
     from huggingface_hub import hf_hub_download
 
-    preset = AUDIO_ALIGNER_MODEL if aligner else AUDIO_ASR_MODEL
-    if model != preset:
-        raise ValueError(f"Unknown model: {model}. Select a preset or a local model with 'wayasr config init'.")
-    filename = (
-        "Qwen3-ForcedAligner-0.6B-GGUF/qwen3-forced-aligner-0.6b-q8_0.gguf"
-        if aligner else "Qwen3-ASR-1.7B-GGUF/qwen3-asr-1.7b-q8_0.gguf"
-    )
     model_dir = default_model_dir() / "audio.cpp"
     model_path = model_dir / filename
     if model_path.is_file():
@@ -85,11 +107,38 @@ def resolve_audio_model(model, *, aligner=False):
                            local_dir=model_dir)
 
 
+LLAMA_PAIRS = {
+    AUDIO_ASR_MODEL: (MODEL_NAME, MMPROJ_NAME),
+    AUDIO_ASR_MODEL_0_6B: (MODEL_NAME_0_6B, MMPROJ_NAME_0_6B),
+}
+
+
+def llama_files(directory, model=None, mmproj=None):
+    """Resolve a complete preset pair, respecting explicit file overrides."""
+    directory = Path(directory).expanduser()
+    if model and mmproj:
+        return Path(model).expanduser().resolve(), Path(mmproj).expanduser().resolve()
+    pairs = list(LLAMA_PAIRS.values())
+    if model or mmproj:
+        # A named preset fixes the size of the missing half of the pair.
+        index = 0 if model else 1
+        filename = Path(model or mmproj).name
+        matching = [pair for pair in pairs if pair[index] == filename]
+        if matching:
+            pairs = matching
+    for name, projector in pairs:
+        pair = (Path(model) if model else directory / name, Path(mmproj) if mmproj else directory / projector)
+        if all(path.expanduser().is_file() for path in pair):
+            return tuple(path.expanduser().resolve() for path in pair)
+    raise ValueError(f"model file not found: expected a matching ASR model and projector in {directory}")
+
+
 def server_command(args):
     config = load_config()
     if config.get("connection") == "remote":
         raise ValueError("Remote connection configured; select a local service with 'wayasr config init' first")
     settings = {**config.get("server", {}), **config.get("client", {})}
+    threads = getattr(args, "threads", settings.get("threads"))
     if config.get("backend", "llama.cpp") == "audio.cpp":
         import json
         from .config import write_text_atomic
@@ -113,16 +162,17 @@ def server_command(args):
             if not Path(model["path"]).exists():
                 raise ValueError(f"model file not found: {model['path']}")
         path = config_path().with_name("audio-server.json")
-        write_text_atomic(path, json.dumps({"host": args.host, "port": args.port,
-                          "backend": settings.get("audio_backend", "cpu"), "lazy_load": True,
-                          "device": settings.get("audio_device", 0),
-                          "idle_unload_ms": settings.get("idle_seconds", 180) * 1000, "models": models}, indent=2) + "\n")
+        runtime = {"host": args.host, "port": args.port, "backend": settings.get("audio_backend", "cpu"),
+                   "lazy_load": settings.get("lazy_load", True), "device": settings.get("audio_device", 0),
+                   "idle_unload_ms": settings.get("idle_seconds", 180) * 1000, "models": models}
+        if threads is not None:
+            runtime["threads"] = threads
+        write_text_atomic(path, json.dumps(runtime, indent=2) + "\n")
         return [binary, "--config", str(path)]
     binary = shutil.which(args.server_bin)
     if not binary:
         raise ValueError(f"llama-server not found: {args.server_bin}; install llama.cpp or use --server-bin")
-    model = (args.model or args.model_dir / MODEL_NAME).expanduser().resolve()
-    mmproj = (args.mmproj or args.model_dir / MMPROJ_NAME).expanduser().resolve()
+    model, mmproj = llama_files(args.model_dir, args.model, args.mmproj)
     for path in (model, mmproj):
         if not path.is_file():
             raise ValueError(f"model file not found: {path}")
@@ -130,6 +180,8 @@ def server_command(args):
                "--n-gpu-layers", "0" if args.device == "none" else args.gpu_layers,
                "--flash-attn", args.flash_attn, "--ctx-size", "4096", "--parallel", "1",
                "--host", args.host, "--port", str(args.port)]
+    if threads is not None:
+        command.extend(["--threads", str(threads)])
     if args.device:
         command.extend(["--device", args.device, "--mmproj-device", args.device])
     idle = settings.get("idle_seconds", 180)
@@ -158,7 +210,7 @@ def serve(args):
 @click.pass_context
 @command_errors
 def main(ctx):
-    """WayASR: pause-aware local transcription."""
+    """Caption Linux audio and transcribe files with Qwen3-ASR via audio.cpp or llama.cpp."""
     config = load_config()
     client = {key: value for key, value in config.get("client", {}).items() if key != "language"}
     server = {key: value for key, value in config.get("server", {}).items() if key != "clear_device_visibility"}
@@ -179,7 +231,7 @@ def main(ctx):
 @server_options
 @command_errors
 def serve_command(**options):
-    """Start the configured audio server."""
+    """Run the configured local server in the foreground."""
     raise click.exceptions.Exit(serve(SimpleNamespace(**options)))
 
 
@@ -189,7 +241,7 @@ def serve_command(**options):
 @click.option("--max-segment", type=click.FloatRange(1, 25), default=25.0, show_default=True)
 @command_errors
 def transcribe(audio, url, language, timeout, backend, asr_model, max_segment):
-    """Transcribe an audio file; convert channels and sample rate automatically."""
+    """Transcribe an audio file and print each completed segment."""
     from .audio import read_audio
     from .transcription import transcribe_file
 
@@ -214,7 +266,7 @@ def transcribe(audio, url, language, timeout, backend, asr_model, max_segment):
 @click.option("--max-segment", type=click.FloatRange(1, 25), default=10.0, show_default=True)
 @command_errors
 def live(**options):
-    """Live Linux system audio or microphone captions."""
+    """Caption Linux system audio or a microphone in the terminal or on Wayland."""
     from .live import run
 
     config = load_config()
@@ -227,35 +279,34 @@ def live(**options):
     run(SimpleNamespace(**options))
 
 
-def confirm(question, *, default=False, abort=False):
-    if sys.stdin.isatty():
-        import beaupy
-
-        answer = beaupy.confirm(question, default_is_yes=default)
-        if answer is None or (abort and not answer):
-            raise click.Abort()
-        return answer
-    return click.confirm(question, default=default, abort=abort)
-
-
 def select_option(title, options, default):
-    if sys.stdin.isatty():
-        import beaupy
+    from .config_ui import select_option as choose
 
-        answer = beaupy.select(options, title=title, cursor_index=options.index(default))
-        if answer is None:
-            raise click.Abort()
-        return answer
-    return click.prompt(title, type=click.Choice(options), default=default)
+    return choose(title, options, default)
 
 
-def select_audio_model(title, saved, preset):
+def select_audio_model(title, saved, presets):
+    preset_list = [presets] if isinstance(presets, str) else list(presets)
     local = "Local file"
-    choice = select_option(title, [preset, local], local if saved and Path(saved).is_absolute() else preset)
+    options = preset_list + [local]
+    if saved and Path(saved).is_absolute():
+        default = local
+    elif not saved:
+        default = preset_list[0]
+    elif saved in preset_list:
+        default = saved
+    elif saved in AUDIO_ASR_PRESETS and AUDIO_ASR_MODEL_0_6B in preset_list:
+        default = AUDIO_ASR_MODEL_0_6B
+    else:
+        default = None
+        click.echo(f"Saved model {saved} is not listed. Choose a model explicitly.")
+    choice = select_option(title, options, default)
     if choice != local:
         return choice
+    from .config_ui import prompt
+
     while True:
-        value = click.prompt("Model file", default=saved if saved and Path(saved).is_absolute() else "")
+        value = prompt("Model file", saved if saved and Path(saved).is_absolute() else "")
         path = Path(value).expanduser()
         if path.is_absolute() and path.is_file():
             return str(path)
@@ -296,67 +347,11 @@ def config_group():
 @click.pass_context
 @command_errors
 def init_config(ctx):
-    """Interactively configure server and client defaults without deploying."""
-    previous = load_config()
-    path = config_path()
-    if path.exists():
-        confirm("Update configuration?", default=True, abort=True)
-    local, remote = "Local service", "Remote address"
-    connection = select_option("Connection", [local, remote], remote if previous.get("connection") == "remote" else local)
-    backend = select_option("Backend", ["llama.cpp", "audio.cpp"], previous.get("backend", "llama.cpp"))
-    config = {"connection": "local" if connection == local else "remote", "backend": backend}
-    if connection == remote:
-        config["url"] = click.prompt("Service URL", default=previous.get("url", "http://127.0.0.1:8087"))
-        if backend == "audio.cpp":
-            saved_client = previous.get("client", {})
-            config["client"] = {"asr_model": click.prompt("ASR model ID", default=saved_client.get("asr_model", "qwen3-asr"))}
-            fa = confirm("Enable forced alignment?", default=False)
-            config["live"] = {"fa": fa}
-            if fa:
-                config["client"]["aligner_model"] = click.prompt("Alignment model ID", default=saved_client.get("aligner_model", "qwen3-align"))
-    else:
-        saved = previous.get("server", {}) if previous.get("backend", "llama.cpp") == backend else {}
-        with serve_command.make_context("serve", [], parent=ctx.find_root(), default_map=saved) as server_ctx:
-            options = server_ctx.params.copy()
-        options["host"] = "127.0.0.1"
-        binary = "audiocpp_server" if backend == "audio.cpp" else "llama-server"
-        options["server_bin"] = click.prompt("Server executable", default=saved.get("server_bin", binary))
-        settings = {}
-        if backend == "llama.cpp":
-            options["model_dir"] = Path(click.prompt("Model directory", default=str(options["model_dir"])))
-        else:
-            settings["asr_path"] = select_audio_model("ASR model", saved.get("asr_path"), AUDIO_ASR_MODEL)
-            fa = confirm("Enable forced alignment?", default=previous.get("live", {}).get("fa", True))
-            config["live"] = {"fa": fa}
-            if fa:
-                settings["aligner_path"] = select_audio_model("Alignment model", saved.get("aligner_path"), AUDIO_ALIGNER_MODEL)
-        devices = available_devices(options["server_bin"], backend)
-        selected = saved.get("device") if backend == "llama.cpp" else (saved.get("audio_backend"), saved.get("audio_device", 0))
-        default_device = next((label for label, value in devices.items() if value == selected), next(iter(devices)))
-        device = devices[select_option("Device", list(devices), default_device)]
-        if backend == "llama.cpp":
-            options["device"] = device
-        else:
-            settings["audio_backend"], settings["audio_device"] = device
-        options["port"] = click.prompt("Port", default=options["port"], type=click.IntRange(1, 65535))
-        config.update(server_config(SimpleNamespace(**options), shutil.which(options["server_bin"])))
-        config["backend"] = backend
-        config["server"].update(settings)
-        config["server"]["idle_seconds"] = saved.get("idle_seconds", 180)
-        if backend == "audio.cpp":
-            saved_client = previous.get("client", {})
-            config["client"] = {"asr_model": saved_client.get("asr_model", "qwen3-asr")}
-            if fa:
-                config["client"]["aligner_model"] = saved_client.get("aligner_model", "qwen3-align")
-    click.echo(f"Service: {config['url']}")
-    click.echo(f"Save to {path}")
-    if not confirm("Save configuration?", default=True):
-        raise click.Abort()
-    save_config(config)
-    if connection == remote:
-        click.echo("Saved. Ready to transcribe.")
-    else:
-        click.echo("Saved. Run 'wayasr service install' to start the service.")
+    """Edit settings in an inline menu. Save without deploying or starting a server."""
+    from .config_init import configure
+
+    with serve_command.make_context("serve", [], parent=ctx.find_root(), default_map={}) as server_ctx:
+        configure(load_config(), server_ctx.params)
 
 
 @config_group.command("show")

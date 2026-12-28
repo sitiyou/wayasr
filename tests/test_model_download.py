@@ -89,3 +89,39 @@ def test_custom_audio_model_skips_download(monkeypatch, tmp_path):
     save_config({"backend": "audio.cpp", "server": {"asr_path": str(model)}, "live": {"fa": False}})
     cli.server_command(SimpleNamespace(server_bin="audiocpp_server", host="127.0.0.1", port=8087))
     download.assert_not_called()
+
+
+@pytest.mark.parametrize("model_name", [
+    cli.AUDIO_ASR_MODEL_0_6B,
+    "Qwen3-ASR-0.7B Q8_0",
+    "qwen3-asr-0.6b",
+    "qwen3-asr-0.7b",
+    "0.7b",
+])
+def test_audio_0_6b_preset_resolves_and_downloads(monkeypatch, model_name):
+    download = Mock(return_value="/cache/qwen3-asr-0.6b-q8_0.gguf")
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    result = cli.resolve_audio_model(model_name)
+    assert result == "/cache/qwen3-asr-0.6b-q8_0.gguf"
+    download.assert_called_once_with(
+        repo_id="audio-cpp/audio.cpp-gguf",
+        filename="Qwen3-ASR-0.6B-GGUF/qwen3-asr-0.6b-q8_0.gguf",
+        local_dir=cli.default_model_dir() / "audio.cpp",
+    )
+
+
+def test_select_audio_model_multiple_presets(monkeypatch):
+    select = Mock(return_value=cli.AUDIO_ASR_MODEL_0_6B)
+    monkeypatch.setattr(cli, "select_option", select)
+    choice = cli.select_audio_model("ASR model", None, cli.AUDIO_ASR_MODELS)
+    assert choice == cli.AUDIO_ASR_MODEL_0_6B
+    select.assert_called_once_with("ASR model", [cli.AUDIO_ASR_MODEL, cli.AUDIO_ASR_MODEL_0_6B, "Local file"], cli.AUDIO_ASR_MODEL)
+
+
+def test_select_audio_model_preserves_saved_0_6b(monkeypatch):
+    select = Mock(return_value=cli.AUDIO_ASR_MODEL_0_6B)
+    monkeypatch.setattr(cli, "select_option", select)
+    choice = cli.select_audio_model("ASR model", cli.AUDIO_ASR_MODEL_0_6B, cli.AUDIO_ASR_MODELS)
+    assert choice == cli.AUDIO_ASR_MODEL_0_6B
+    select.assert_called_once_with("ASR model", [cli.AUDIO_ASR_MODEL, cli.AUDIO_ASR_MODEL_0_6B, "Local file"], cli.AUDIO_ASR_MODEL_0_6B)
+

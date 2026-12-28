@@ -12,11 +12,11 @@ from wayasr.live import TranscriptionWorker
 @pytest.mark.parametrize("fa", [True, False])
 def test_audio_init_only_asks_for_selected_models(monkeypatch, fa):
     monkeypatch.setattr(cli, "available_devices", lambda *args: {"GPU": ("cuda", 1)})
-    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
-    answers = ["Local service", "audio.cpp", "", "", "y" if fa else "n"]
-    if fa:
-        answers.append("")
-    answers += ["GPU", "", "y"]
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/bin/audiocpp_server")
+    answers = ["2", "2"]
+    if not fa:
+        answers += ["6", "2"]
+    answers += ["s", "1"]
     result = CliRunner().invoke(cli.main, ["config", "init"], input="\n".join(answers) + "\n")
     assert result.exit_code == 0, result.output
     saved = config.load_config()
@@ -33,9 +33,11 @@ def test_audio_init_only_asks_for_selected_models(monkeypatch, fa):
 def test_custom_route_removes_old_defaults():
     config.save_config({"backend": "audio.cpp", "url": "http://old", "server": {"clear_device_visibility": True},
                         "client": {"language": "Chinese"}, "live": {"fa": True, "source": "old", "overlay": True}})
-    result = CliRunner().invoke(cli.main, ["config", "init"], input="y\nRemote address\nllama.cpp\nhttp://new\ny\n")
+    result = CliRunner().invoke(cli.main, ["config", "init"], input="1\n2\n2\n1\n3\nhttp://new\ns\n")
     assert result.exit_code == 0, result.output
-    assert config.load_config() == {"connection": "remote", "backend": "llama.cpp", "url": "http://new"}
+    saved = config.load_config()
+    assert saved.pop("local_backends")["audio.cpp"]["live"]["fa"] is True
+    assert saved == {"connection": "remote", "backend": "llama.cpp", "url": "http://new"}
 
 
 def test_runtime_ignores_old_defaults_and_accepts_overrides(monkeypatch):
