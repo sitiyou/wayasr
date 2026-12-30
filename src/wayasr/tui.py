@@ -54,10 +54,19 @@ class ASRView:
     def render(self):
         with self.lock:
             height = max(3, min(12, self.console.size.height - 13))
+            # Panel clips the bottom on overflow. Count wrapped screen rows
+            # so the newest words stay visible even in a narrow terminal.
+            width = max(1, self.console.size.width - 4)
             history = Text("\n".join(list(self.history)[-height:]))
+            history = Text("\n").join(history.wrap(self.console, width)[-height:])
             current = Text(self.stable)
             current.append(self.pending, style="dim")
-            status = Text(f"{self.status} · {'Speech' if self.speech else 'Silence'} · Buffer {self.buffer_seconds:.1f}s · Queued {self.queue_size}", style="cyan")
+            current = Text("\n").join(current.wrap(self.console, width)[-2:])
+            status = Text(
+                f"{self.status} · {'Speech' if self.speech else 'Silence'} · "
+                f"Buffer {self.buffer_seconds:.1f}s · Queued {self.queue_size}",
+                style="cyan", no_wrap=True, overflow="ellipsis",
+            )
             items = [
                 Panel(Group(status, Text(self.details, style="dim")), title="WayASR", border_style="cyan"),
                 Panel(history, title="Transcript", height=height + 2),

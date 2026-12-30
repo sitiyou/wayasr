@@ -1,4 +1,5 @@
 import sys
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -31,11 +32,12 @@ def test_overlay_controller_lifecycle(controller):
     ctrl.join.assert_called_once()
 
 
-def test_overlay_wraps_within_half_the_reference_width():
-    header = overlay.ASS_HEADER.format(font_size=42)
+@pytest.mark.parametrize("size", [12, 42, 120])
+def test_overlay_anchors_two_rows_in_the_center_half_of_the_screen(controller, size):
+    header = overlay.WaylandOverlay(font_size=size).header
     assert "PlayResX: 1920" in header
     assert "WrapStyle: 2" in header
-    assert ",2,480,480,64,1\n" in header
+    assert f",7,480,480,{1016 - 2 * size},1\n" in header
 
 
 @pytest.mark.parametrize("character", ["中", "W"])
@@ -51,6 +53,101 @@ def test_ass_text_counts_stable_and_pending_as_one_line():
 def test_ass_text_keeps_combining_marks_and_existing_line_breaks():
     assert overlay.ass_text("e\u0301" * 23) == "e\u0301" * 22 + r"\N" + "e\u0301"
     assert overlay.ass_text("中" * 22 + "\r\n" + "文" * 22) == "中" * 22 + r"\N" + "文" * 22
+
+
+def test_window_scrolls_only_on_overflow_and_does_not_bounce_on_revision():
+    window = overlay.CaptionWindow(max_chars=4)
+    assert window.layout("一二三四") == "一二三四"
+    assert window.layout("一二三四五六七八") == r"一二三四\N五六七八"
+    assert window.layout("一二三四五六七八九") == r"五六七八\N九"
+    assert window.layout("一二三四五六七八") == "五六七八"
+    assert window.layout("一二三四五六七八十") == r"五六七八\N十"
+    assert window.layout("不同结果另起一行") == r"不同结果\N另起一行"
+
+
+def test_window_preserves_pending_color_when_its_start_has_scrolled_off():
+    window = overlay.CaptionWindow(max_chars=4)
+    assert window.layout("一", "二三四五六七八九") == overlay.PENDING_COLOR + r"五六七八\N九"
+    assert window.layout("一二三四五", "六七八九") == "五" + overlay.PENDING_COLOR + r"六七八\N九"
+
+
+def test_long_final_pages_unseen_rows_without_replaying_the_preview(controller, monkeypatch):
+    ctrl, _ = controller
+    desktop = overlay.WaylandOverlay(duration=8)
+    monkeypatch.setattr(overlay.time, "monotonic", lambda: 14.345)
+    desktop.sentence("一\n二\n三\n四")
+    content = ctrl.set_ass_input.call_args.args[0]
+    assert r"0:00:00.00,0:00:06.00,Default,,0,0,0,,一\N二" in content
+    assert r"0:00:06.00,0:00:10.00,Default,,0,0,0,,三\N四" in content
+    monkeypatch.setattr(overlay.time, "monotonic", lambda: 23.345)
+    desktop.partial("一\n二\n三", "四")
+    desktop.sentence("一\n二\n三\n四")
+    content = ctrl.set_ass_input.call_args.args[0]
+    assert "一" not in content and "二" not in content
+    assert content.count("Dialogue:") == 1
+    assert r"三\N四" in content
+
+
+def test_repeated_aligned_cuts_keep_spacing_and_wrap_through_final(controller, capsys):
+    ctrl, _ = controller
+    desktop = overlay.WaylandOverlay(font_size=120)  # eight columns
+    output = live.SubtitleOutput(overlay=desktop)
+    output.update("One. Two. Three.")
+    output.update("One.", final=True, end=False, preserve_tail=True)
+    output.update("Two.", final=True, end=False, preserve_tail=True)
+    output.update("Three.", final=True)
+    assert r"One. Two\N. Three." in ctrl.set_ass_input.call_args.args[0]
+    assert capsys.readouterr().out == "One.\nTwo.\nThree.\n"
+    output.update("下一句。", final=True)
+    assert "Three" not in ctrl.set_ass_input.call_args.args[0]
+
+
+def test_overlay_samples_the_latest_preview_on_a_steady_clock(controller, monkeypatch):
+    ctrl, _ = controller
+    desktop = overlay.WaylandOverlay()
+    now = 20.0
+    monkeypatch.setattr(overlay.time, "monotonic", lambda: now)
+    desktop.partial("第一帧")
+    now += 0.1
+    desktop.partial("过时的预览")
+    desktop.partial("第二帧")
+    assert ctrl.set_ass_input.call_count == 1
+    now = 20.256
+    desktop.tick()
+    assert "第二帧" in ctrl.set_ass_input.call_args.args[0]
+    now = 20.4
+    desktop.tick()
+    desktop.partial("第三帧")
+    assert ctrl.set_ass_input.call_count == 2
+    now = 20.5
+    desktop.tick()
+    assert "第三帧" in ctrl.set_ass_input.call_args.args[0]
+    now = 21.0
+    desktop.partial("第三帧")
+    assert ctrl.set_ass_input.call_count == 3
+
+
+def test_final_cancels_queued_preview_and_gets_reading_time(controller, monkeypatch):
+    ctrl, _ = controller
+    desktop = overlay.WaylandOverlay()
+    now = 20.0
+    monkeypatch.setattr(overlay.time, "monotonic", lambda: now)
+    desktop.partial("预览")
+    desktop.partial("过时")
+    desktop.sentence("已经说完。")
+    now = 20.5
+    desktop.tick()
+    desktop.partial("下一句")
+    assert ctrl.set_ass_input.call_count == 2
+    assert "已经说完。" in ctrl.set_ass_input.call_args.args[0]
+    now = 20.75
+    desktop.tick()
+    assert "下一句" in ctrl.set_ass_input.call_args.args[0]
+    desktop.partial("不应重现")
+    desktop.partial("")
+    now = 22.0
+    desktop.tick()
+    assert ctrl.set_ass_input.call_args.args[0] == desktop.header
 
 
 def test_font_size_controls_hard_breaks_in_all_caption_paths(controller):
@@ -95,26 +192,29 @@ def test_overlay_uses_a_single_clock_across_expiry(controller, monkeypatch):
         ctrl.set_status.assert_called_once()
 
 
-def test_overlay_submits_only_the_retained_tail_on_alignment(controller, capsys):
+def test_overlay_keeps_aligned_tail_in_place(controller, capsys, monkeypatch):
     ctrl, _ = controller
     output = live.SubtitleOutput(overlay=overlay.WaylandOverlay())
     output.update("第一句。第二句。后文还在说")
+    assert "第一句。第二句。后文还在说" in ctrl.set_ass_input.call_args.args[0]
+    monkeypatch.setattr(overlay.time, "monotonic", lambda: 12.595)
     ctrl.reset_mock()
     output.update("第一句。第二句。", final=True, end=False, preserve_tail=True)
     ctrl.set_ass_input.assert_called_once()
     content = ctrl.set_ass_input.call_args.args[0]
-    assert "后文还在说" in content
-    assert "第一句" not in content and "第二句" not in content
+    assert "第一句。第二句。后文还在说" in content
+    assert overlay.PENDING_COLOR not in content
     assert capsys.readouterr().out == "第一句。\n第二句。\n"
 
 
-def test_empty_preview_and_flush_never_restore_an_older_sentence(controller):
+def test_empty_preview_and_flush_never_restore_an_older_sentence(controller, monkeypatch):
     ctrl, _ = controller
     desktop = overlay.WaylandOverlay()
     output = live.SubtitleOutput(overlay=desktop)
     output.update("旧字幕。上一句。", final=True)
     ctrl.set_ass_input.assert_called_once()
     assert "上一句。" in ctrl.set_ass_input.call_args.args[0]
+    monkeypatch.setattr(overlay.time, "monotonic", lambda: 13.345)
     output.update("新的预览")
     ctrl.reset_mock()
     output.update("")
@@ -209,7 +309,7 @@ def test_overlay_prints_only_completed_lines(capsys):
     desktop.partial.assert_called_with("第一句。后文", "还在说")
     output.update("第一句。", final=True, end=False, preserve_tail=True)
     assert capsys.readouterr().out == "第一句。\n"
-    desktop.partial.assert_called_with("后文还在说")
+    desktop.partial.assert_called_with("后文还在说", committed="第一句。")
     output.update("后文还在说话")
     assert capsys.readouterr().out == ""
     output.update("后文说完了。尚未结束", final=True, end=False)
@@ -219,13 +319,14 @@ def test_overlay_prints_only_completed_lines(capsys):
 
 
 def test_overlay_capture_skips_tui_even_on_a_terminal(monkeypatch):
-    monkeypatch.setitem(sys.modules, "numpy", Mock())
-    monkeypatch.setitem(sys.modules, "wayasr.vad", SimpleNamespace(SileroVAD=Mock()))
+    vad = Mock(return_value=0.0)
+    monkeypatch.setitem(sys.modules, "wayasr.vad", SimpleNamespace(SileroVAD=lambda: vad))
     monkeypatch.setattr(live.sys.stdout, "isatty", lambda: True)
     factory = Mock(side_effect=AssertionError("Overlay must not start the TUI"))
     monkeypatch.setitem(sys.modules, "wayasr.tui", SimpleNamespace(ASRView=factory))
     client, proc, worker = Mock(url="http://localhost:8087"), Mock(), Mock()
-    proc.stdout.read.return_value = b""
+    proc.stdout.read.side_effect = [bytes(1024), b""]
+    worker.condition = threading.Lock()
     monkeypatch.setattr(live, "create_client", lambda *args: client)
     monkeypatch.setattr(live.subprocess, "Popen", lambda *args, **kwargs: proc)
     worker_factory = Mock(return_value=worker)
@@ -235,6 +336,7 @@ def test_overlay_capture_skips_tui_even_on_a_terminal(monkeypatch):
                            timeout=120, source="test-source", max_segment=10, partial_interval=1)
     live.capture(args, desktop)
     factory.assert_not_called()
+    desktop.tick.assert_called_once()
     worker_factory.assert_called_once_with(client, view=None, overlay=desktop, aligner=None)
     worker.close.assert_called_once()
 

@@ -28,6 +28,27 @@ def test_tui_renders_literal_text_and_metrics():
         assert expected in rendered
 
 
+def test_narrow_tui_keeps_latest_rows_visible_when_status_changes():
+    from rich.console import Console
+    from wayasr.tui import ASRView
+
+    console = Console(file=io.StringIO(), width=48, height=25, color_system=None)
+    view = ASRView("monitor", "Chinese", "http://localhost:8087", console=console)
+    for _ in range(12):
+        view.sentence("旧" * 30)
+    view.sentence("最近一句")
+    view.partial("长" * 45, "待确认")
+    positions = []
+    for status in ("Listening", "Transcribing"):
+        view.set_status(status)
+        with console.capture() as capture:
+            console.print(view.render())
+        lines = capture.get().splitlines()
+        assert any("最近一句" in line for line in lines)
+        positions.append(next(i for i, line in enumerate(lines) if "待确认" in line))
+    assert positions[0] == positions[1]
+
+
 def test_subtitle_output_routes_to_tui_without_terminal_escapes(capsys):
     view = Mock()
     output = SubtitleOutput(view)
@@ -227,8 +248,8 @@ def test_aligned_sentence_preserves_unconfirmed_tail_until_next_recognition():
     output.update("第一句。", final=True, end=False, preserve_tail=True)
     view.sentence.assert_called_once_with("第一句。")
     overlay.sentence.assert_not_called()
-    for sink in (view, overlay):
-        sink.partial.assert_called_with("第二句还在说")
+    view.partial.assert_called_with("第二句还在说")
+    overlay.partial.assert_called_with("第二句还在说", committed="第一句。")
     assert output.pending == ""
     output.update("第二句换了说法")
     view.partial.assert_called_with("第二句", "换了说法")

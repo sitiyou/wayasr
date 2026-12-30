@@ -169,9 +169,10 @@ class SubtitleOutput:
             elif self.dynamic_terminal:
                 sys.stdout.write(self.pending + text + "\n")
         else:
-            tail = ""
+            remainder = ""
             if preserve_tail and not end and self.previous.startswith(text):
-                tail = self.previous[len(text):].lstrip()
+                remainder = self.previous[len(text):]
+            tail = remainder.lstrip()
             if end:
                 text = keep_confirmed(self.confirmed, text, final=True)
             self.confirmed = self.confirmed[len(text):].lstrip() if tail else ""
@@ -188,11 +189,11 @@ class SubtitleOutput:
             if (end or preserve_tail or flush_pending) and self.pending:
                 lines.append(self.pending)
                 self.pending = ""
-            self._commit(lines, self.pending + tail)
+            self._commit(lines, self.pending + tail, combined + remainder)
         if not self.view:
             sys.stdout.flush()
 
-    def _commit(self, lines, preview):
+    def _commit(self, lines, preview, display):
         logger.info("commit lines=%d preview=%d", len(lines), len(preview))
         logger.debug("commit lines=%r preview=%r", lines, preview)
         if self.view:
@@ -207,17 +208,19 @@ class SubtitleOutput:
             if self.dynamic_terminal and preview:
                 sys.stdout.write(preview + ("" if self.inline else "\n"))
 
-        # History receives every sentence. The desktop has a single caption
-        # slot, so submit only the state visible after the entire update.
+        # Send a single snapshot with the original sentence spacing. A cut
+        # changes which words can be revised, not where they are displayed.
         if self.overlay:
-            if preview or not lines:
+            if not lines:
                 self.overlay.partial(preview)
+            elif preview:
+                self.overlay.partial(preview, committed=display.removesuffix(preview))
             else:
-                self.overlay.sentence(lines[-1])
+                self.overlay.sentence(display)
 
     def flush(self):
         if self.pending or not self.dynamic_terminal:
-            self._commit([self.pending] if self.pending else [], "")
+            self._commit([self.pending] if self.pending else [], "", self.pending)
         self.pending = ""
         if not self.view:
             sys.stdout.flush()
@@ -534,6 +537,10 @@ def capture(args, overlay=None):
                     submitted = True
             if view:
                 view.audio(voiced, len(segmenter.frames) * 0.032)
+            if overlay:
+                # Serialize pending draws with publication by the ASR worker.
+                with worker.condition:
+                    overlay.tick()
             if (not submitted and args.partial_interval and sum(segmenter.voiced[segmenter.overlap:]) >= 5
                   and time.monotonic() - last_partial >= args.partial_interval):
                 near_limit = aligner is not None and len(segmenter.frames) >= 0.8 * segmenter.max_chunks

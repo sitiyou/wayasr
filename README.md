@@ -96,7 +96,9 @@ wayasr live --overlay
 wayasr live --overlay --overlay-font-size 48 --overlay-duration 10
 ```
 
-The overlay shows live subtitles at the bottom of the desktop. Unchanged captions expire after eight seconds by default. When a preview contains a completed sentence followed by more speech, the overlay keeps the remaining words visible. The terminal prints every completed line.
+The overlay uses two left-aligned rows near the bottom of the desktop. Text grows to the right, then fills the second row before scrolling up. When alignment confirms the start of a sentence, the remaining words keep their position. The terminal prints every completed line.
+
+The first preview appears immediately. The overlay then samples the latest preview every 250 ms, skipping unchanged text. Final results appear immediately and stay visible for at least 750 ms before another preview can replace them. Long final results with unseen text use successive two-row pages within the caption duration, which defaults to eight seconds. New results can replace those pages. `--partial-interval` controls how often WayASR requests recognition.
 
 <details>
 <summary>How does WayASR handle fast or continuous speech?</summary>
